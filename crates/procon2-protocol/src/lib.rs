@@ -1,0 +1,19 @@
+pub mod buttons;
+pub mod stick;
+
+pub use buttons::Buttons;
+pub use stick::{
+    parse_spi_stick_cal, unpack_stick, RawStick, StickAxisCal, StickCalibration, StickValues,
+};
+
+pub const NINTENDO_VID: u16 = 0x057e;
+pub const PROCON2_PID: u16 = 0x2069;
+pub const PROCON2_ALT_PID: u16 = 0x2019;
+pub const NS2_BLE_COMPANY_ID: u16 = 0x0553;
+
+pub const BLE_SERVICE_UUID: &str = "ab7de9be-89fe-49ad-828f-118f09df7fd0";
+pub const BLE_INPUT_NOTIFY_UUID: &str = "ab7de9be-89fe-49ad-828f-118f09df7fd2";
+pub const BLE_RUMBLE_WRITE_UUID: &str = "ab7de9be-89fe-49ad-828f-118f09df7fdf";
+pub const BLE_RUMBLE_CMD_UUID: &str = "ce49a830-dced-48ae-931e-c8cf88aadbea";
+pub const BLE_CMD_WRITE_UUID: &str = "649d4ac9-8eb7-4e6c-af44-1ea54fe5f005";
+pub const BLE_CMD_NOTIFY_UUID: &str = "c765a961-d9d8-4d36-a20a-5315b111836a";
