@@ -1,0 +1,114 @@
+use crate::buttons::Buttons;
+use crate::imu::{parse_imu_block, ImuSample};
+use crate::stick::{unpack_stick, RawStick};
+
+pub const REPORT_ID_EXTENDED: u8 = 0x05;
+pub const REPORT_ID_STANDARD: u8 = 0x09;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct InputReport {
+    pub report_id: u8,
+    pub counter: u8,
+    pub status: u8,
+    pub buttons: Buttons,
+    pub left_stick: RawStick,
+    pub right_stick: RawStick,
+    pub imu: Option<ImuSample>,
+    pub battery_mv: Option<u16>,
+}
+
+impl InputReport {
+    pub fn battery_percent(self) -> Option<u8> {
+        let mv = self.battery_mv?;
+        if mv == 0 {
+            return None;
+        }
+        let clamped = mv.clamp(3300, 4200);
+        Some(((u32::from(clamped - 3300) * 100) / 900) as u8)
+    }
+}
+
+pub fn parse_usb_report(data: &[u8]) -> Option<InputReport> {
+    if data.len() < 12 {
+        return None;
+    }
+    let report_id = data[0];
+    if report_id != REPORT_ID_STANDARD && report_id != REPORT_ID_EXTENDED {
+        return None;
+    }
+    Some(parse_with_id(report_id, data))
+}
+
+pub fn parse_ble_report(data: &[u8]) -> Option<InputReport> {
+    if data.len() < 11 {
+        return None;
+    }
+    if data.len() == 63 && data[0] != REPORT_ID_STANDARD && data[0] != REPORT_ID_EXTENDED {
+        return Some(parse_shifted_ble(data));
+    }
+    parse_usb_report(data)
+}
+
+fn parse_with_id(report_id: u8, data: &[u8]) -> InputReport {
+    let buttons = Buttons::from_bytes(data[3], data[4], data[5]);
+    let left_stick = unpack_stick([data[6], data[7], data[8]]);
+    let right_stick = unpack_stick([data[9], data[10], data[11]]);
+    let imu = extract_imu(report_id, data);
+    let battery_mv = extract_battery(data, 32);
+    InputReport {
+        report_id,
+        counter: data[1],
+        status: data[2],
+        buttons,
+        left_stick,
+        right_stick,
+        imu,
+        battery_mv,
+    }
+}
+
+fn parse_shifted_ble(data: &[u8]) -> InputReport {
+    let buttons = Buttons::from_bytes(data[2], data[3], data[4]);
+    let left_stick = unpack_stick([data[5], data[6], data[7]]);
+    let right_stick = unpack_stick([data[8], data[9], data[10]]);
+    let imu = data
+        .get(48..60)
+        .and_then(parse_imu_block)
+        .filter(|sample| !sample.is_zero());
+    let battery_mv = extract_battery(data, 31);
+    InputReport {
+        report_id: REPORT_ID_STANDARD,
+        counter: data[0],
+        status: data[1],
+        buttons,
+        left_stick,
+        right_stick,
+        imu,
+        battery_mv,
+    }
+}
+
+fn extract_imu(report_id: u8, data: &[u8]) -> Option<ImuSample> {
+    if report_id == REPORT_ID_EXTENDED {
+        return data
+            .get(0x31..0x3d)
+            .and_then(parse_imu_block)
+            .filter(|sample| !sample.is_zero());
+    }
+    let primary = data
+        .get(0x30..0x3c)
+        .and_then(parse_imu_block)
+        .filter(|sample| !sample.is_zero());
+    if primary.is_some() {
+        return primary;
+    }
+    data.get(0x16..0x22)
+        .and_then(parse_imu_block)
+        .filter(|sample| !sample.is_zero())
+}
+
+fn extract_battery(data: &[u8], offset: usize) -> Option<u16> {
+    let slice = data.get(offset..offset + 2)?;
+    let mv = u16::from_le_bytes([slice[0], slice[1]]);
+    (2500..=5000).contains(&mv).then_some(mv)
+}

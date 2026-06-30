@@ -1,7 +1,16 @@
 pub mod buttons;
+pub mod imu;
+pub mod report;
 pub mod stick;
 
 pub use buttons::Buttons;
+pub use imu::{
+    parse_imu_block, parse_spi_gyro_bias, ImuCalibration, ImuSample, ScaledImu, ACCEL_RES_PER_G,
+    GYRO_PREC_SCALE, GYRO_RES_PER_DPS,
+};
+pub use report::{
+    parse_ble_report, parse_usb_report, InputReport, REPORT_ID_EXTENDED, REPORT_ID_STANDARD,
+};
 pub use stick::{
     parse_spi_stick_cal, unpack_stick, RawStick, StickAxisCal, StickCalibration, StickValues,
 };
