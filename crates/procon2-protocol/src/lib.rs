@@ -1,9 +1,16 @@
 pub mod buttons;
+pub mod commands;
 pub mod imu;
 pub mod report;
 pub mod stick;
 
 pub use buttons::Buttons;
+pub use commands::{
+    ble_init_packets, build_command, enable_haptics, parse_spi_response, player_led_mask,
+    set_input_report_mode, set_player_leds, spi_read_command, usb_init_packets, Transport,
+    FEATURE_MASK_FULL, SPI_ADDR_GYRO_BIAS, SPI_ADDR_LEFT_STICK, SPI_ADDR_RIGHT_STICK,
+    SPI_ADDR_USER_STICK,
+};
 pub use imu::{
     parse_imu_block, parse_spi_gyro_bias, ImuCalibration, ImuSample, ScaledImu, ACCEL_RES_PER_G,
     GYRO_PREC_SCALE, GYRO_RES_PER_DPS,
