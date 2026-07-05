@@ -2,6 +2,7 @@ pub mod buttons;
 pub mod commands;
 pub mod imu;
 pub mod report;
+pub mod rumble;
 pub mod stick;
 
 pub use buttons::Buttons;
@@ -17,6 +18,10 @@ pub use imu::{
 };
 pub use report::{
     parse_ble_report, parse_usb_report, InputReport, REPORT_ID_EXTENDED, REPORT_ID_STANDARD,
+};
+pub use rumble::{
+    build_ble_rumble_report, build_ble_stop_report, build_usb_rumble_report, build_usb_stop_report,
+    encode_frame_40bit, RumbleBand, RumbleFrame, RumblePair,
 };
 pub use stick::{
     parse_spi_stick_cal, unpack_stick, RawStick, StickAxisCal, StickCalibration, StickValues,
