@@ -1,4 +1,5 @@
 pub mod buttons;
+pub mod calibration;
 pub mod commands;
 pub mod imu;
 pub mod report;
@@ -6,6 +7,11 @@ pub mod rumble;
 pub mod stick;
 
 pub use buttons::Buttons;
+pub use calibration::{
+    default_config_path, load_calibration_store, save_calibration_store, CalibrationError,
+    CalibrationStore, CenterAccumulator, ControllerCalibration, GyroBiasAccumulator,
+    RangeAccumulator,
+};
 pub use commands::{
     ble_init_packets, build_command, enable_haptics, parse_spi_response, player_led_mask,
     set_input_report_mode, set_player_leds, spi_read_command, usb_init_packets, Transport,
