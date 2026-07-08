@@ -55,6 +55,9 @@ pub fn parse_imu_block(data: &[u8]) -> Option<ImuSample> {
 }
 
 pub fn parse_spi_gyro_bias(data: &[u8]) -> Option<[i16; 3]> {
+    if data.iter().all(|b| *b == 0xff) {
+        return None;
+    }
     if data.len() >= 12 {
         let vals = [read_f32(data, 0), read_f32(data, 4), read_f32(data, 8)];
         let sane = vals.iter().all(|v| v.is_finite() && v.abs() < 2000.0);

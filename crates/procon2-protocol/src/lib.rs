@@ -44,3 +44,6 @@ pub const BLE_RUMBLE_WRITE_UUID: &str = "ab7de9be-89fe-49ad-828f-118f09df7fdf";
 pub const BLE_RUMBLE_CMD_UUID: &str = "ce49a830-dced-48ae-931e-c8cf88aadbea";
 pub const BLE_CMD_WRITE_UUID: &str = "649d4ac9-8eb7-4e6c-af44-1ea54fe5f005";
 pub const BLE_CMD_NOTIFY_UUID: &str = "c765a961-d9d8-4d36-a20a-5315b111836a";
+
+#[cfg(test)]
+mod tests;
