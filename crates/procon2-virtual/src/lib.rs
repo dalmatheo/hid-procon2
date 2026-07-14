@@ -1,6 +1,10 @@
+pub mod uinput;
 pub mod uinput_ff;
 pub mod uinput_gamepad;
+pub mod uinput_imu;
 pub mod uinput_sys;
+
+pub use uinput::UinputOutput;
 
 use procon2_protocol::RumblePair;
 use thiserror::Error;
