@@ -1,12 +1,15 @@
+pub mod uhid;
+pub mod uhid_sys;
 pub mod uinput;
 pub mod uinput_ff;
 pub mod uinput_gamepad;
 pub mod uinput_imu;
 pub mod uinput_sys;
 
+pub use uhid::UhidOutput;
 pub use uinput::UinputOutput;
 
-use procon2_protocol::RumblePair;
+use procon2_protocol::{Buttons, RumblePair, ScaledImu};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -48,6 +51,45 @@ pub struct VirtualDeviceSpec {
     pub uniq: String,
     pub layout: ButtonLayout,
     pub enable_imu: bool,
+}
+
+pub enum VirtualOutput {
+    Uinput(UinputOutput),
+    Uhid(UhidOutput),
+}
+
+impl VirtualOutput {
+    pub fn create(
+        backend: VirtualBackendKind,
+        spec: &VirtualDeviceSpec,
+    ) -> Result<Self, VirtualError> {
+        match backend {
+            VirtualBackendKind::Uinput => Ok(Self::Uinput(UinputOutput::create(spec)?)),
+            VirtualBackendKind::Uhid => Ok(Self::Uhid(UhidOutput::create(spec)?)),
+        }
+    }
+
+    pub fn update_state(
+        &mut self,
+        buttons: Buttons,
+        left: (i16, i16),
+        right: (i16, i16),
+        imu: Option<ScaledImu>,
+        battery_percent: u8,
+        timestamp_us: i32,
+    ) -> Result<(), VirtualError> {
+        match self {
+            Self::Uinput(dev) => dev.update_state(buttons, left, right, imu, timestamp_us),
+            Self::Uhid(dev) => dev.update_state(buttons, left, right, imu, battery_percent),
+        }
+    }
+
+    pub async fn next_ff_event(&mut self) -> Result<Option<ForceFeedbackEvent>, VirtualError> {
+        match self {
+            Self::Uinput(dev) => dev.next_ff_event().await,
+            Self::Uhid(dev) => dev.next_ff_event().await,
+        }
+    }
 }
 
 impl VirtualDeviceSpec {
