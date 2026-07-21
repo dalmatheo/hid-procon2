@@ -107,3 +107,6 @@ impl VirtualDeviceSpec {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
