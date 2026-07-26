@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/procon2-protocol",
     "crates/procon2-virtual",
+    "crates/procon2-transport",
 ]
 
 [workspace.package]

@@ -1,0 +1,16 @@
+[package]
+name = "procon2-transport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+futures-util.workspace = true
+libc.workspace = true
+procon2-protocol = { path = "../procon2-protocol" }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+zbus.workspace = true
