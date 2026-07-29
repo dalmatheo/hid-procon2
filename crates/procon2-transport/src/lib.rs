@@ -1,5 +1,10 @@
+pub mod hotplug;
 pub mod sysfs;
+pub mod usb;
 pub mod usbfs;
+
+pub use hotplug::{HotplugEvent, UsbHotplug};
+pub use usb::UsbController;
 
 use std::path::PathBuf;
 
