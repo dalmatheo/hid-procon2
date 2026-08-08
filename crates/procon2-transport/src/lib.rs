@@ -1,8 +1,12 @@
+pub mod ble;
+pub mod ble_dbus;
 pub mod hotplug;
 pub mod sysfs;
 pub mod usb;
 pub mod usbfs;
 
+pub use ble::{BleController, BleScanner};
+pub use ble_dbus::BleCandidate;
 pub use hotplug::{HotplugEvent, UsbHotplug};
 pub use usb::UsbController;
 
