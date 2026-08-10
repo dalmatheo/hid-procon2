@@ -61,3 +61,6 @@ impl DiscoveredDevice {
         format!("{:04x}:{:04x}:{base}", self.vendor, self.product)
     }
 }
+
+#[cfg(test)]
+mod tests;
