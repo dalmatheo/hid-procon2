@@ -4,6 +4,7 @@ members = [
     "crates/procon2-protocol",
     "crates/procon2-virtual",
     "crates/procon2-transport",
+    "bins/hid-procon2",
 ]
 
 [workspace.package]

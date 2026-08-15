@@ -1,0 +1,16 @@
+[package]
+name = "hid-procon2"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+clap.workspace = true
+procon2-protocol = { path = "../../crates/procon2-protocol" }
+procon2-transport = { path = "../../crates/procon2-transport" }
+procon2-virtual = { path = "../../crates/procon2-virtual" }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
