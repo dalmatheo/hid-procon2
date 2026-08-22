@@ -1,4 +1,6 @@
+mod calibrate;
 mod daemon;
+mod monitor;
 mod session;
 
 use std::path::PathBuf;
@@ -65,6 +67,25 @@ enum Command {
         #[arg(long, help = "Path to calibration TOML file")]
         calibration: Option<PathBuf>,
     },
+    #[command(about = "Run interactive stick and gyro calibration")]
+    Calibrate {
+        #[arg(long, help = "Disable BLE discovery")]
+        no_ble: bool,
+        #[arg(long, default_value_t = 0.04, help = "Radial deadzone (0.0 to 0.3)")]
+        deadzone: f32,
+        #[arg(long, help = "Path to calibration TOML file")]
+        calibration: Option<PathBuf>,
+    },
+    #[command(about = "Display live buttons, sticks, IMU, and battery")]
+    Monitor {
+        #[arg(long, help = "Disable BLE discovery")]
+        no_ble: bool,
+    },
+    #[command(about = "Run a short HD Rumble 2 actuator test")]
+    RumbleTest {
+        #[arg(long, help = "Disable BLE discovery")]
+        no_ble: bool,
+    },
 }
 
 #[tokio::main]
@@ -94,15 +115,33 @@ async fn dispatch(cmd: Command) -> Result<(), Box<dyn std::error::Error>> {
             no_ble,
             no_imu,
             calibration,
+        } => run_daemon(backend, layout, !no_ble, !no_imu, calibration).await,
+        Command::Calibrate {
+            no_ble,
+            deadzone,
+            calibration,
         } => {
-            let cfg = daemon::DaemonConfig {
-                backend: backend.into(),
-                layout: layout.into(),
-                enable_ble: !no_ble,
-                enable_imu: !no_imu,
-                cal_path: calibration.unwrap_or_else(procon2_protocol::default_config_path),
-            };
-            daemon::run(cfg).await
+            let path = calibration.unwrap_or_else(procon2_protocol::default_config_path);
+            calibrate::run_calibrate(!no_ble, path, deadzone).await
         }
+        Command::Monitor { no_ble } => monitor::run_monitor(!no_ble).await,
+        Command::RumbleTest { no_ble } => monitor::run_rumble_test(!no_ble).await,
     }
+}
+
+async fn run_daemon(
+    backend: BackendArg,
+    layout: LayoutArg,
+    enable_ble: bool,
+    enable_imu: bool,
+    calibration: Option<PathBuf>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = daemon::DaemonConfig {
+        backend: backend.into(),
+        layout: layout.into(),
+        enable_ble,
+        enable_imu,
+        cal_path: calibration.unwrap_or_else(procon2_protocol::default_config_path),
+    };
+    daemon::run(cfg).await
 }
