@@ -1,0 +1,13 @@
+[Unit]
+Description=Nintendo Switch 2 Pro Controller HID driver
+After=bluetooth.target network.target
+
+[Service]
+ExecStart=/usr/bin/hid-procon2 run
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
