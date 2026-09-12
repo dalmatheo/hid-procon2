@@ -38,6 +38,9 @@ pub async fn run_calibrate(
     let dz = deadzone.clamp(0.0, 0.3);
     let (left_c, right_c, gyro_bias) = capture_rest(&mut ctrl).await?;
     let (left_stick, right_stick) = capture_range(&mut ctrl, left_c, right_c, dz).await?;
+    let existing = load_calibration_store(&cal_path)
+        .ok()
+        .and_then(|s| s.get(&key).cloned());
     let cal = ControllerCalibration {
         left_stick,
         right_stick,
@@ -45,6 +48,7 @@ pub async fn run_calibrate(
             accel_offset: factory.imu.accel_offset,
             gyro_bias: gyro_bias.unwrap_or(factory.imu.gyro_bias),
         },
+        remap: existing.map(|c| c.remap).unwrap_or_default(),
     };
     persist_cal(&cal_path, key, cal)?;
     ctrl.close().await;

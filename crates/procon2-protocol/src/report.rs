@@ -112,3 +112,33 @@ fn extract_battery(data: &[u8], offset: usize) -> Option<u16> {
     let mv = u16::from_le_bytes([slice[0], slice[1]]);
     (2500..=5000).contains(&mv).then_some(mv)
 }
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BatterySmoother {
+    samples: [u16; 16],
+    len: usize,
+    idx: usize,
+}
+
+impl BatterySmoother {
+    pub fn push(&mut self, mv: u16) -> u8 {
+        if mv > 0 {
+            self.samples[self.idx] = mv;
+            self.idx = (self.idx + 1) % self.samples.len();
+            if self.len < self.samples.len() {
+                self.len += 1;
+            }
+        }
+        self.percent().unwrap_or(0)
+    }
+
+    pub fn percent(&self) -> Option<u8> {
+        if self.len == 0 {
+            return None;
+        }
+        let sum: u32 = self.samples[..self.len].iter().map(|v| u32::from(*v)).sum();
+        let avg = (sum / self.len as u32) as u16;
+        let clamped = avg.clamp(3300, 4200);
+        Some(((u32::from(clamped - 3300) * 100) / 900) as u8)
+    }
+}

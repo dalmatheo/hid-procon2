@@ -189,6 +189,7 @@ fn calibration_accumulators_and_toml_roundtrip() {
         left_stick,
         right_stick,
         imu,
+        remap: RemapProfile::default(),
     };
     let mut store = CalibrationStore::default();
     store.set("057e:2069:test".to_string(), cal.clone());

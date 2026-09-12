@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::imu::{ImuCalibration, ImuSample};
+use crate::remap::RemapProfile;
 use crate::stick::{RawStick, StickAxisCal, StickCalibration, STICK_RAW_MAX};
 
 #[derive(Debug, Error)]
@@ -23,6 +24,8 @@ pub struct ControllerCalibration {
     pub left_stick: StickCalibration,
     pub right_stick: StickCalibration,
     pub imu: ImuCalibration,
+    #[serde(default)]
+    pub remap: RemapProfile,
 }
 
 impl Default for ControllerCalibration {
@@ -31,6 +34,7 @@ impl Default for ControllerCalibration {
             left_stick: StickCalibration::default_left(),
             right_stick: StickCalibration::default_right(),
             imu: ImuCalibration::default(),
+            remap: RemapProfile::default(),
         }
     }
 }

@@ -2,6 +2,7 @@ pub mod buttons;
 pub mod calibration;
 pub mod commands;
 pub mod imu;
+pub mod remap;
 pub mod report;
 pub mod rumble;
 pub mod stick;
@@ -19,11 +20,13 @@ pub use commands::{
     SPI_ADDR_USER_STICK,
 };
 pub use imu::{
-    parse_imu_block, parse_spi_gyro_bias, ImuCalibration, ImuSample, ScaledImu, ACCEL_RES_PER_G,
-    GYRO_PREC_SCALE, GYRO_RES_PER_DPS,
+    parse_imu_block, parse_spi_gyro_bias, FrameTimestamp, GyroDriftTracker, ImuCalibration,
+    ImuSample, ScaledImu, ACCEL_RES_PER_G, FRAME_PERIOD_US, GYRO_PREC_SCALE, GYRO_RES_PER_DPS,
 };
+pub use remap::{ButtonName, RemapAction, RemapProfile, RemapState};
 pub use report::{
-    parse_ble_report, parse_usb_report, InputReport, REPORT_ID_EXTENDED, REPORT_ID_STANDARD,
+    parse_ble_report, parse_usb_report, BatterySmoother, InputReport, REPORT_ID_EXTENDED,
+    REPORT_ID_STANDARD,
 };
 pub use rumble::{
     build_ble_rumble_report, build_ble_stop_report, build_usb_rumble_report, build_usb_stop_report,
