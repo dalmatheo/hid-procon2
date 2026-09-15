@@ -50,3 +50,5 @@ pub const BLE_CMD_NOTIFY_UUID: &str = "c765a961-d9d8-4d36-a20a-5315b111836a";
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_extra;
