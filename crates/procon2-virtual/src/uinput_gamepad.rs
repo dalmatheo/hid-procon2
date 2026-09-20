@@ -1,6 +1,7 @@
 use std::fs::OpenOptions;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
+use std::time::Instant;
 
 use procon2_protocol::Buttons;
 use tokio::io::unix::AsyncFd;
@@ -44,8 +45,8 @@ impl VirtualGamepad {
         left: (i16, i16),
         right: (i16, i16),
     ) -> Result<(), VirtualError> {
-        let mut events = Vec::with_capacity(28);
-        self.push_button_diffs(buttons, &mut events);
+        let mut events = [RawInputEvent::default(); 24];
+        let mut len = self.push_button_diffs(buttons, &mut events, 0);
         let (hx, hy) = buttons.dpad_hat();
         let axes = [
             i32::from(left.0),
@@ -55,12 +56,12 @@ impl VirtualGamepad {
             hx,
             hy,
         ];
-        self.push_axis_diffs(axes, &mut events);
-        if events.is_empty() {
+        len = self.push_axis_diffs(axes, &mut events, len);
+        if len == 0 {
             return Ok(());
         }
-        events.push(ev(EV_SYN, SYN_REPORT, 0));
-        write_events(self.fd.as_raw_fd(), &events)?;
+        events[len] = ev(EV_SYN, SYN_REPORT, 0);
+        write_events(self.fd.as_raw_fd(), &events[..=len])?;
         self.last_buttons = buttons;
         self.last_axes = axes;
         Ok(())
@@ -68,30 +69,54 @@ impl VirtualGamepad {
 
     pub async fn next_ff_event(&mut self) -> Result<Option<ForceFeedbackEvent>, VirtualError> {
         let mut guard = self.fd.readable().await?;
-        let raw_ev = read_event(self.fd.as_raw_fd())?;
+        let mut latest = None;
+        while let Some(event) = read_event(self.fd.as_raw_fd())? {
+            if let Some(ev) = self.ff.handle_event(self.fd.as_raw_fd(), event)? {
+                latest = Some(ev);
+            }
+        }
         guard.clear_ready();
-        let Some(event) = raw_ev else {
-            return Ok(None);
-        };
-        self.ff.handle_event(self.fd.as_raw_fd(), event)
+        Ok(latest)
     }
 
-    fn push_button_diffs(&self, buttons: Buttons, out: &mut Vec<RawInputEvent>) {
+    pub fn ff_deadline(&self) -> Option<Instant> {
+        self.ff.next_deadline()
+    }
+
+    pub fn poll_ff_timers(&mut self) -> Option<ForceFeedbackEvent> {
+        self.ff.poll_timers(Instant::now())
+    }
+
+    fn push_button_diffs(
+        &self,
+        buttons: Buttons,
+        out: &mut [RawInputEvent; 24],
+        mut idx: usize,
+    ) -> usize {
         let changed = buttons ^ self.last_buttons;
         for (flag, code) in button_map(self.layout) {
             if changed.contains(flag) {
-                out.push(ev(EV_KEY, code, i32::from(buttons.contains(flag))));
+                out[idx] = ev(EV_KEY, code, i32::from(buttons.contains(flag)));
+                idx += 1;
             }
         }
+        idx
     }
 
-    fn push_axis_diffs(&self, axes: [i32; 6], out: &mut Vec<RawInputEvent>) {
+    fn push_axis_diffs(
+        &self,
+        axes: [i32; 6],
+        out: &mut [RawInputEvent; 24],
+        mut idx: usize,
+    ) -> usize {
         let codes = [ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_HAT0X, ABS_HAT0Y];
-        for idx in 0..codes.len() {
-            if axes[idx] != self.last_axes[idx] {
-                out.push(ev(EV_ABS, codes[idx], axes[idx]));
+        for i in 0..codes.len() {
+            if axes[i] != self.last_axes[i] {
+                out[idx] = ev(EV_ABS, codes[i], axes[i]);
+                idx += 1;
             }
         }
+        idx
     }
 }
 
@@ -111,10 +136,18 @@ fn configure_gamepad(fd: libc::c_int, spec: &VirtualDeviceSpec) -> Result<(), Vi
     for axis in [ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_HAT0X, ABS_HAT0Y] {
         ioctl_val(fd, UI_SET_ABSBIT, i32::from(axis))?;
     }
-    ioctl_val(fd, UI_SET_FFBIT, i32::from(FF_RUMBLE))?;
-    ioctl_val(fd, UI_SET_FFBIT, i32::from(FF_GAIN))?;
+    for ff in [FF_RUMBLE, FF_PERIODIC, FF_GAIN] {
+        ioctl_val(fd, UI_SET_FFBIT, i32::from(ff))?;
+    }
     let _ = ioctl_phys(fd, &spec.phys);
     setup_gamepad_axes(fd)?;
+    let mut setup = make_uinput_setup(spec);
+    ioctl_ref(fd, UI_DEV_SETUP, &mut setup)?;
+    ioctl_val(fd, UI_DEV_CREATE, 0)?;
+    Ok(())
+}
+
+fn make_uinput_setup(spec: &VirtualDeviceSpec) -> UinputSetup {
     let mut setup = UinputSetup {
         id: InputId {
             bustype: spec.bus,
@@ -126,9 +159,7 @@ fn configure_gamepad(fd: libc::c_int, spec: &VirtualDeviceSpec) -> Result<(), Vi
         ff_effects_max: MAX_FF_EFFECTS as u32,
     };
     copy_name(&mut setup.name, &spec.name);
-    ioctl_ref(fd, UI_DEV_SETUP, &mut setup)?;
-    ioctl_val(fd, UI_DEV_CREATE, 0)?;
-    Ok(())
+    setup
 }
 
 fn setup_gamepad_axes(fd: libc::c_int) -> Result<(), VirtualError> {
@@ -138,7 +169,6 @@ fn setup_gamepad_axes(fd: libc::c_int) -> Result<(), VirtualError> {
             absinfo: InputAbsinfo {
                 minimum: -32768,
                 maximum: 32767,
-                fuzz: 16,
                 ..Default::default()
             },
         };

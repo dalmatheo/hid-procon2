@@ -29,6 +29,7 @@ pub const MSC_TIMESTAMP: u16 = 0x05;
 pub const UI_FF_UPLOAD: u16 = 1;
 pub const UI_FF_ERASE: u16 = 2;
 pub const FF_RUMBLE: u16 = 0x50;
+pub const FF_PERIODIC: u16 = 0x51;
 pub const FF_GAIN: u16 = 0x60;
 pub const INPUT_PROP_ACCELEROMETER: u16 = 0x06;
 pub const BUS_USB: u16 = 0x03;
@@ -131,6 +132,11 @@ impl FfEffect {
         let strong = u16::from_ne_bytes([bytes[0], bytes[1]]);
         let weak = u16::from_ne_bytes([bytes[2], bytes[3]]);
         (strong, weak)
+    }
+
+    pub fn periodic_magnitude(self) -> u16 {
+        let bytes = self.data[0].to_ne_bytes();
+        i16::from_ne_bytes([bytes[4], bytes[5]]).unsigned_abs()
     }
 }
 

@@ -95,8 +95,16 @@ fn button_layouts_and_ff_gain_scaling() {
     assert_eq!(eff.rumble_magnitudes(), (50000, 20000));
 
     let mut ff = FfState::new();
-    ff.effects.insert(1, eff.rumble_magnitudes());
-    assert!(!ff.scaled_rumble(1).unwrap().is_zero());
+    eff.effect_type = crate::uinput_sys::FF_RUMBLE;
+    eff.id = 1;
+    assert!(ff.upload_effect(eff));
+    assert!(matches!(
+        ff.start_effect(1, std::time::Instant::now()),
+        Some(ForceFeedbackEvent::SetRumble(p)) if !p.is_zero()
+    ));
     ff.gain = 0;
-    assert!(ff.scaled_rumble(1).unwrap().is_zero());
+    assert_eq!(
+        ff.mixed_event(std::time::Instant::now()),
+        ForceFeedbackEvent::Stop
+    );
 }

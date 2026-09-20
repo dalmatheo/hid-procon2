@@ -9,6 +9,8 @@ pub mod uinput_sys;
 pub use uhid::UhidOutput;
 pub use uinput::UinputOutput;
 
+use std::time::Instant;
+
 use procon2_protocol::{Buttons, RumblePair, ScaledImu};
 use thiserror::Error;
 
@@ -88,6 +90,20 @@ impl VirtualOutput {
         match self {
             Self::Uinput(dev) => dev.next_ff_event().await,
             Self::Uhid(dev) => dev.next_ff_event().await,
+        }
+    }
+
+    pub fn ff_deadline(&self) -> Option<Instant> {
+        match self {
+            Self::Uinput(dev) => dev.ff_deadline(),
+            Self::Uhid(_) => None,
+        }
+    }
+
+    pub fn poll_ff_timers(&mut self) -> Option<ForceFeedbackEvent> {
+        match self {
+            Self::Uinput(dev) => dev.poll_ff_timers(),
+            Self::Uhid(_) => None,
         }
     }
 }

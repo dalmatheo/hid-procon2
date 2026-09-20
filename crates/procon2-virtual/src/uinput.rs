@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use procon2_protocol::{Buttons, ScaledImu};
 
 use crate::uinput_gamepad::VirtualGamepad;
@@ -43,5 +45,13 @@ impl UinputOutput {
 
     pub async fn next_ff_event(&mut self) -> Result<Option<ForceFeedbackEvent>, VirtualError> {
         self.gamepad.next_ff_event().await
+    }
+
+    pub fn ff_deadline(&self) -> Option<Instant> {
+        self.gamepad.ff_deadline()
+    }
+
+    pub fn poll_ff_timers(&mut self) -> Option<ForceFeedbackEvent> {
+        self.gamepad.poll_ff_timers()
     }
 }
