@@ -125,7 +125,7 @@ fn forward_report(
     let left = cal.left_stick.normalize(rep.left_stick).to_i16_xy();
     let right = cal.right_stick.normalize(rep.right_stick).to_i16_xy();
     let imu = rep.imu.map(|raw| cal.imu.apply(raw));
-    let battery = rep.battery_percent().unwrap_or(0);
+    let battery = rep.battery_percent();
     let ts = start.elapsed().as_micros() as i32;
     virt.update_state(rep.buttons, left, right, imu, battery, ts)
 }

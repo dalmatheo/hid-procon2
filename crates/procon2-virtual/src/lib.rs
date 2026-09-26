@@ -1,4 +1,5 @@
 pub mod uhid;
+pub mod uhid_battery;
 pub mod uhid_sys;
 pub mod uinput;
 pub mod uinput_ff;
@@ -77,12 +78,16 @@ impl VirtualOutput {
         left: (i16, i16),
         right: (i16, i16),
         imu: Option<ScaledImu>,
-        battery_percent: u8,
+        battery_percent: Option<u8>,
         timestamp_us: i32,
     ) -> Result<(), VirtualError> {
         match self {
-            Self::Uinput(dev) => dev.update_state(buttons, left, right, imu, timestamp_us),
-            Self::Uhid(dev) => dev.update_state(buttons, left, right, imu, battery_percent),
+            Self::Uinput(dev) => {
+                dev.update_state(buttons, left, right, imu, battery_percent, timestamp_us)
+            }
+            Self::Uhid(dev) => {
+                dev.update_state(buttons, left, right, imu, battery_percent.unwrap_or(0))
+            }
         }
     }
 
@@ -126,3 +131,5 @@ impl VirtualDeviceSpec {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_extra;
