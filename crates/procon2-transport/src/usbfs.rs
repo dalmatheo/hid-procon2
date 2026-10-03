@@ -60,14 +60,22 @@ impl UsbfsInterface {
     }
 
     pub fn bulk_write(&self, data: &[u8], timeout_ms: u32) -> io::Result<usize> {
-        let mut copy = data.to_vec();
+        let mut stack = [0u8; 64];
+        let mut heap;
+        let ptr = if data.len() <= stack.len() {
+            stack[..data.len()].copy_from_slice(data);
+            stack.as_mut_ptr()
+        } else {
+            heap = data.to_vec();
+            heap.as_mut_ptr()
+        };
         let mut xfer = UsbdevfsBulkTransfer {
             ep: libc::c_uint::from(self.ep_out),
-            len: copy.len() as libc::c_uint,
+            len: data.len() as libc::c_uint,
             timeout: timeout_ms,
-            data: copy.as_mut_ptr().cast(),
+            data: ptr.cast(),
         };
-        // SAFETY: file is claimed usbfs fd and copy buffer stays valid during ioctl.
+        // SAFETY: file is claimed usbfs fd and backing buffer stays valid during ioctl.
         let rc = unsafe { libc::ioctl(self.file.as_raw_fd(), USBDEVFS_BULK, &mut xfer) };
         if rc < 0 {
             return Err(io::Error::last_os_error());

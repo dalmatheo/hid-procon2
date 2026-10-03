@@ -8,7 +8,7 @@ use procon2_protocol::{
     build_usb_rumble_report, build_usb_stop_report, parse_spi_gyro_bias, parse_spi_response,
     parse_spi_stick_cal, parse_usb_report, set_player_leds, spi_read_command, usb_init_packets,
     ControllerCalibration, InputReport, RumblePair, Transport, SPI_ADDR_GYRO_BIAS,
-    SPI_ADDR_LEFT_STICK, SPI_ADDR_RIGHT_STICK,
+    SPI_ADDR_LEFT_STICK, SPI_ADDR_RIGHT_STICK, SPI_ADDR_USER_STICK,
 };
 use tokio::io::unix::AsyncFd;
 
@@ -18,6 +18,46 @@ use crate::{DiscoveredDevice, TransportError};
 
 const USB_VENDOR_IFACE: u8 = 1;
 const BULK_TIMEOUT_MS: u32 = 150;
+
+#[derive(Debug, Clone, Default)]
+pub struct UsbSpiSnapshot {
+    pub user_stick: Option<Vec<u8>>,
+    pub factory_left: Option<Vec<u8>>,
+    pub factory_right: Option<Vec<u8>>,
+    pub gyro_bias: Option<Vec<u8>>,
+}
+
+impl UsbSpiSnapshot {
+    pub fn to_calibration(&self) -> ControllerCalibration {
+        let mut cal = ControllerCalibration::default();
+        let user = self.user_stick.as_deref();
+        cal.left_stick = resolve_stick(
+            user.and_then(|d| d.get(0..9)),
+            self.factory_left.as_deref(),
+            true,
+        )
+        .unwrap_or(cal.left_stick);
+        cal.right_stick = resolve_stick(
+            user.and_then(|d| d.get(9..18)),
+            self.factory_right.as_deref(),
+            false,
+        )
+        .unwrap_or(cal.right_stick);
+        if let Some(bias) = self.gyro_bias.as_deref().and_then(parse_spi_gyro_bias) {
+            cal.imu.gyro_bias = bias;
+        }
+        cal
+    }
+}
+
+fn resolve_stick(
+    user: Option<&[u8]>,
+    factory: Option<&[u8]>,
+    is_left: bool,
+) -> Option<procon2_protocol::StickCalibration> {
+    user.and_then(|d| parse_spi_stick_cal(d, is_left))
+        .or_else(|| factory.and_then(|d| parse_spi_stick_cal(d, is_left)))
+}
 
 pub struct UsbController {
     _usbfs: UsbfsInterface,
@@ -32,14 +72,9 @@ impl UsbController {
         device: &DiscoveredDevice,
         player: u8,
     ) -> Result<(Self, ControllerCalibration), TransportError> {
-        let (ep_out, ep_in) = find_bulk_endpoints(device.bus, device.addr, USB_VENDOR_IFACE)
-            .ok_or_else(|| TransportError::NotFound("bulk endpoints on interface 1".into()))?;
-        let usbfs =
-            UsbfsInterface::open_and_claim(&device.usb_dev_path, USB_VENDOR_IFACE, ep_out, ep_in)?;
-        run_usb_init(&usbfs).await;
-        let cal = read_factory_calibration(&usbfs);
+        let (usbfs, snapshot) = open_and_snapshot(device).await?;
+        let cal = snapshot.to_calibration();
         let _ = usbfs.bulk_write(&set_player_leds(Transport::Usb, player), BULK_TIMEOUT_MS);
-
         let grab = device
             .evdev_path
             .clone()
@@ -69,21 +104,54 @@ impl UsbController {
         ))
     }
 
-    pub async fn next_report(&mut self) -> Result<InputReport, TransportError> {
+    pub async fn open_with_snapshot(
+        device: &DiscoveredDevice,
+    ) -> Result<(Self, UsbSpiSnapshot), TransportError> {
+        let (usbfs, snapshot) = open_and_snapshot(device).await?;
+        let hid_path = device
+            .hidraw_path
+            .clone()
+            .or_else(|| find_hidraw_for_usb(device.bus, device.addr))
+            .ok_or_else(|| TransportError::NotFound("hidraw node".into()))?;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(hid_path)?;
+        // SAFETY: File owns the hidraw descriptor for the lifetime of AsyncFd.
+        let hidraw = unsafe { AsyncFd::register(file) }.map_err(|e| e.into_parts().1)?;
+        Ok((
+            Self {
+                _usbfs: usbfs,
+                _grab: None,
+                hidraw,
+                rumble_counter: 0,
+                read_buf: [0u8; 64],
+            },
+            snapshot,
+        ))
+    }
+
+    pub async fn next_raw_frame(&mut self) -> Result<Vec<u8>, TransportError> {
         loop {
             let mut guard = self.hidraw.readable().await?;
             match read_hidraw_frame(self.hidraw.as_raw_fd(), &mut self.read_buf) {
                 Ok(0) => return Err(TransportError::Disconnected),
                 Ok(n) => {
                     guard.retain_ready();
-                    if let Some(report) = parse_usb_report(&self.read_buf[..n]) {
-                        return Ok(report);
-                    }
+                    return Ok(self.read_buf[..n].to_vec());
                 }
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                    guard.clear_ready();
-                }
-                Err(err) => return Err(TransportError::Io(err)),
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => guard.clear_ready(),
+                Err(err) => return Err(map_io_error(err)),
+            }
+        }
+    }
+
+    pub async fn next_report(&mut self) -> Result<InputReport, TransportError> {
+        loop {
+            let frame = self.next_raw_frame().await?;
+            if let Some(report) = parse_usb_report(&frame) {
+                return Ok(report);
             }
         }
     }
@@ -91,15 +159,30 @@ impl UsbController {
     pub fn send_rumble(&mut self, pair: RumblePair) -> Result<(), TransportError> {
         let pkt = build_usb_rumble_report(pair, self.rumble_counter);
         self.rumble_counter = self.rumble_counter.wrapping_add(1) & 0x0f;
-        write_hidraw_frame(self.hidraw.as_raw_fd(), &pkt)?;
-        Ok(())
+        write_hidraw_frame(self.hidraw.as_raw_fd(), &pkt).map_err(map_io_error)
     }
 
     pub fn stop_rumble(&mut self) -> Result<(), TransportError> {
         let pkt = build_usb_stop_report();
-        write_hidraw_frame(self.hidraw.as_raw_fd(), &pkt)?;
-        Ok(())
+        write_hidraw_frame(self.hidraw.as_raw_fd(), &pkt).map_err(map_io_error)
     }
+}
+
+async fn open_and_snapshot(
+    device: &DiscoveredDevice,
+) -> Result<(UsbfsInterface, UsbSpiSnapshot), TransportError> {
+    let (ep_out, ep_in) = find_bulk_endpoints(device.bus, device.addr, USB_VENDOR_IFACE)
+        .ok_or_else(|| TransportError::NotFound("bulk endpoints on interface 1".into()))?;
+    let usbfs =
+        UsbfsInterface::open_and_claim(&device.usb_dev_path, USB_VENDOR_IFACE, ep_out, ep_in)?;
+    run_usb_init(&usbfs).await;
+    let snapshot = UsbSpiSnapshot {
+        user_stick: spi_read_usb(&usbfs, SPI_ADDR_USER_STICK, 18),
+        factory_left: spi_read_usb(&usbfs, SPI_ADDR_LEFT_STICK, 9),
+        factory_right: spi_read_usb(&usbfs, SPI_ADDR_RIGHT_STICK, 9),
+        gyro_bias: spi_read_usb(&usbfs, SPI_ADDR_GYRO_BIAS, 12),
+    };
+    Ok((usbfs, snapshot))
 }
 
 async fn run_usb_init(usbfs: &UsbfsInterface) {
@@ -111,26 +194,6 @@ async fn run_usb_init(usbfs: &UsbfsInterface) {
         tokio::time::sleep(Duration::from_millis(12)).await;
         let _ = usbfs.bulk_read(&mut drain, 20);
     }
-}
-
-fn read_factory_calibration(usbfs: &UsbfsInterface) -> ControllerCalibration {
-    let mut cal = ControllerCalibration::default();
-    if let Some(data) = spi_read_usb(usbfs, SPI_ADDR_LEFT_STICK, 9) {
-        if let Some(left) = parse_spi_stick_cal(&data, true) {
-            cal.left_stick = left;
-        }
-    }
-    if let Some(data) = spi_read_usb(usbfs, SPI_ADDR_RIGHT_STICK, 9) {
-        if let Some(right) = parse_spi_stick_cal(&data, false) {
-            cal.right_stick = right;
-        }
-    }
-    if let Some(data) = spi_read_usb(usbfs, SPI_ADDR_GYRO_BIAS, 12) {
-        if let Some(bias) = parse_spi_gyro_bias(&data) {
-            cal.imu.gyro_bias = bias;
-        }
-    }
-    cal
 }
 
 fn spi_read_usb(usbfs: &UsbfsInterface, addr: u32, size: u8) -> Option<Vec<u8>> {
@@ -162,4 +225,11 @@ fn write_hidraw_frame(fd: libc::c_int, data: &[u8]) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+fn map_io_error(err: io::Error) -> TransportError {
+    match err.raw_os_error() {
+        Some(libc::ENODEV | libc::EIO | libc::ESHUTDOWN) => TransportError::Disconnected,
+        _ => TransportError::Io(err),
+    }
 }
