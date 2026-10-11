@@ -1,14 +1,16 @@
 pub mod ble;
 pub mod ble_dbus;
+pub mod ble_notify;
+pub mod ble_spi;
 pub mod hotplug;
 pub mod sysfs;
 pub mod usb;
 pub mod usbfs;
 
 pub use ble::{BleController, BleScanner};
-pub use ble_dbus::BleCandidate;
+pub use ble_dbus::{BleCandidate, GattCharInfo};
 pub use hotplug::{HotplugEvent, UsbHotplug};
-pub use usb::UsbController;
+pub use usb::{UsbController, UsbSpiSnapshot};
 
 use std::path::PathBuf;
 

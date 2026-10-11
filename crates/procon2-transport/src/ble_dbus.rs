@@ -1,7 +1,11 @@
 use std::collections::HashMap;
 use std::os::fd::OwnedFd as StdOwnedFd;
 
-use procon2_protocol::{BLE_SERVICE_UUID, NS2_BLE_COMPANY_ID, PROCON2_ALT_PID, PROCON2_PID};
+use procon2_protocol::{
+    BLE_CMD_NOTIFY_UUID, BLE_INPUT_NOTIFY_UUID, BLE_RUMBLE_CMD_UUID, BLE_RUMBLE_WRITE_UUID,
+    BLE_SERVICE_UUID, NS2_BLE_COMPANY_ID, PROCON2_ALT_PID, PROCON2_PID,
+};
+use zbus::proxy::SignalStream;
 use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, Proxy};
 
@@ -12,6 +16,7 @@ pub const IFACE_ADAPTER: &str = "org.bluez.Adapter1";
 pub const IFACE_DEVICE: &str = "org.bluez.Device1";
 pub const IFACE_CHAR: &str = "org.bluez.GattCharacteristic1";
 pub const IFACE_OBJ_MGR: &str = "org.freedesktop.DBus.ObjectManager";
+pub const IFACE_PROPS: &str = "org.freedesktop.DBus.Properties";
 
 pub type ManagedMap = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
 
@@ -20,6 +25,13 @@ pub struct BleCandidate {
     pub path: String,
     pub address: String,
     pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GattCharInfo {
+    pub uuid: String,
+    pub path: String,
+    pub flags: Vec<String>,
 }
 
 pub fn matches_switch2_ble(uuids: &[String], mfg_data: &[(u16, Vec<u8>)]) -> bool {
@@ -43,9 +55,47 @@ pub fn matches_switch2_ble(uuids: &[String], mfg_data: &[(u16, Vec<u8>)]) -> boo
     })
 }
 
+pub fn select_input_characteristic(chars: &[GattCharInfo]) -> Option<String> {
+    let cmd_notify = BLE_CMD_NOTIFY_UUID.to_ascii_lowercase();
+    let basic_input = BLE_INPUT_NOTIFY_UUID.to_ascii_lowercase();
+    let rumble = BLE_RUMBLE_WRITE_UUID.to_ascii_lowercase();
+    let rumble_cmd = BLE_RUMBLE_CMD_UUID.to_ascii_lowercase();
+    let preferred = chars.iter().find(|c| {
+        let is_notify = c.flags.iter().any(|f| f == "notify");
+        is_notify
+            && c.uuid != cmd_notify
+            && c.uuid != basic_input
+            && c.uuid != rumble
+            && c.uuid != rumble_cmd
+            && c.uuid.starts_with("ab7de9be-")
+    });
+    if let Some(c) = preferred {
+        return Some(c.path.clone());
+    }
+    chars
+        .iter()
+        .find(|c| c.uuid == basic_input)
+        .map(|c| c.path.clone())
+}
+
 pub async fn get_managed_objects(conn: &Connection) -> Result<ManagedMap, TransportError> {
     let proxy = Proxy::new(conn, BLUEZ_SERVICE, "/", IFACE_OBJ_MGR).await?;
     Ok(proxy.call("GetManagedObjects", &()).await?)
+}
+
+pub async fn subscribe_interfaces_added(
+    conn: &Connection,
+) -> Result<SignalStream<'static>, TransportError> {
+    let proxy = Proxy::new(conn, BLUEZ_SERVICE, "/", IFACE_OBJ_MGR).await?;
+    Ok(proxy.receive_signal("InterfacesAdded").await?)
+}
+
+pub async fn subscribe_device_props(
+    conn: &Connection,
+    device_path: &str,
+) -> Result<SignalStream<'static>, TransportError> {
+    let proxy = Proxy::new(conn, BLUEZ_SERVICE, device_path.to_string(), IFACE_PROPS).await?;
+    Ok(proxy.receive_signal("PropertiesChanged").await?)
 }
 
 pub fn find_adapter_path(objects: &ManagedMap) -> Option<String> {
@@ -73,9 +123,7 @@ pub fn find_candidates(objects: &ManagedMap) -> Vec<BleCandidate> {
         let Some(props) = ifaces.get(IFACE_DEVICE) else {
             continue;
         };
-        let uuids = extract_uuids(props);
-        let mfg = extract_mfg_data(props);
-        if !matches_switch2_ble(&uuids, &mfg) {
+        if !matches_switch2_ble(&extract_str_vec(props, "UUIDs"), &extract_mfg_data(props)) {
             continue;
         }
         let address = extract_string(props, "Address").unwrap_or_else(|| path.as_str().to_string());
@@ -88,9 +136,9 @@ pub fn find_candidates(objects: &ManagedMap) -> Vec<BleCandidate> {
     out
 }
 
-pub fn find_characteristics(objects: &ManagedMap, device_path: &str) -> HashMap<String, String> {
+pub fn list_characteristics(objects: &ManagedMap, device_path: &str) -> Vec<GattCharInfo> {
     let prefix = format!("{device_path}/");
-    let mut chars = HashMap::new();
+    let mut list = Vec::new();
     for (path, ifaces) in objects {
         if !path.as_str().starts_with(&prefix) {
             continue;
@@ -99,10 +147,15 @@ pub fn find_characteristics(objects: &ManagedMap, device_path: &str) -> HashMap<
             continue;
         };
         if let Some(uuid) = extract_string(props, "UUID") {
-            chars.insert(uuid.to_ascii_lowercase(), path.as_str().to_string());
+            list.push(GattCharInfo {
+                uuid: uuid.to_ascii_lowercase(),
+                path: path.as_str().to_string(),
+                flags: extract_str_vec(props, "Flags"),
+            });
         }
     }
-    chars
+    list.sort_by(|a, b| a.path.cmp(&b.path));
+    list
 }
 
 pub async fn connect_device(conn: &Connection, path: &str) -> Result<(), TransportError> {
@@ -148,15 +201,15 @@ pub async fn start_notify(conn: &Connection, char_path: &str) -> Result<(), Tran
 }
 
 pub fn extract_string(props: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
-    let val = props.get(key)?;
-    String::try_from(val.try_clone().ok()?).ok()
+    String::try_from(props.get(key)?.try_clone().ok()?).ok()
 }
 
-fn extract_uuids(props: &HashMap<String, OwnedValue>) -> Vec<String> {
-    let Some(val) = props.get("UUIDs") else {
-        return Vec::new();
-    };
-    let Ok(cloned) = val.try_clone() else {
+pub fn extract_str_vec(props: &HashMap<String, OwnedValue>, key: &str) -> Vec<String> {
+    let Ok(cloned) = props
+        .get(key)
+        .ok_or(())
+        .and_then(|v| v.try_clone().map_err(|_| ()))
+    else {
         return Vec::new();
     };
     Vec::<String>::try_from(cloned).unwrap_or_default()

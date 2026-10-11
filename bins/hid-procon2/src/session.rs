@@ -38,8 +38,13 @@ pub async fn run_usb_session(
     let _ = ctrl.stop_rumble();
 }
 
-pub async fn run_ble_session(mut ctrl: BleController, cand: &BleCandidate, cfg: SessionConfig) {
-    let cal = cfg.user_cal.unwrap_or_default();
+pub async fn run_ble_session(
+    mut ctrl: BleController,
+    cand: &BleCandidate,
+    factory_cal: ControllerCalibration,
+    cfg: SessionConfig,
+) {
+    let cal = cfg.user_cal.unwrap_or(factory_cal);
     let uniq = format!("057e:2069:{}", cand.address);
     let phys = format!("ble-{}", cand.address);
     let mut spec = VirtualDeviceSpec::for_player(cfg.player, BUS_BLUETOOTH, uniq, phys);

@@ -101,7 +101,7 @@ impl Manager {
         let done_tx = self.done_tx.clone();
         let handle = tokio::spawn(async move {
             match procon2_transport::BleController::connect(conn, &cand, session_cfg.player).await {
-                Ok(ctrl) => run_ble_session(ctrl, &cand, session_cfg).await,
+                Ok((ctrl, factory)) => run_ble_session(ctrl, &cand, factory, session_cfg).await,
                 Err(err) => tracing::debug!("ble connect failed for {}: {err}", cand.address),
             }
             let _ = done_tx.send(cand.address).await;

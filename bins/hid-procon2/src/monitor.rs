@@ -50,13 +50,9 @@ pub async fn open_first_controller(
         let scanner = BleScanner::connect().await?;
         if let Some(cand) = scanner.scan().await?.into_iter().next() {
             let conn = scanner.connection().clone();
-            let ctrl = BleController::connect(conn, &cand, 1).await?;
+            let (ctrl, cal) = BleController::connect(conn, &cand, 1).await?;
             let key = format!("057e:2069:{}", cand.address);
-            return Ok((
-                AnyController::Ble(ctrl),
-                key,
-                ControllerCalibration::default(),
-            ));
+            return Ok((AnyController::Ble(ctrl), key, cal));
         }
     }
     Err("no Nintendo Switch 2 Pro Controller found over USB or BLE".into())

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use procon2_protocol::{BLE_SERVICE_UUID, NINTENDO_VID, NS2_BLE_COMPANY_ID, PROCON2_PID};
 
-use crate::ble_dbus::matches_switch2_ble;
+use crate::ble_dbus::{matches_switch2_ble, select_input_characteristic, GattCharInfo};
 use crate::hotplug::{parse_uevent, HotplugEvent};
 use crate::sysfs::format_usb_dev_path;
 use crate::usbfs::{UsbdevfsBulkTransfer, UsbdevfsIoctl};
@@ -68,4 +68,34 @@ fn ble_matching_uuid_and_manufacturer() {
         &[],
         &[(NS2_BLE_COMPANY_ID, vec![0x09, 0x20])]
     ));
+}
+
+#[test]
+fn ble_input_characteristic_prefers_full_imu() {
+    let chars = vec![
+        GattCharInfo {
+            uuid: procon2_protocol::BLE_INPUT_NOTIFY_UUID.to_string(),
+            path: "/org/bluez/hci0/dev/service0008/char000a".into(),
+            flags: vec!["read".into(), "notify".into()],
+        },
+        GattCharInfo {
+            uuid: "ab7de9be-89fe-49ad-828f-118f09df7fd4".into(),
+            path: "/org/bluez/hci0/dev/service0008/char000e".into(),
+            flags: vec!["notify".into()],
+        },
+        GattCharInfo {
+            uuid: procon2_protocol::BLE_CMD_NOTIFY_UUID.to_string(),
+            path: "/org/bluez/hci0/dev/service0008/char001a".into(),
+            flags: vec!["notify".into()],
+        },
+    ];
+    assert_eq!(
+        select_input_characteristic(&chars).as_deref(),
+        Some("/org/bluez/hci0/dev/service0008/char000e")
+    );
+    assert_eq!(
+        select_input_characteristic(&chars[..1]).as_deref(),
+        Some("/org/bluez/hci0/dev/service0008/char000a")
+    );
+    assert_eq!(select_input_characteristic(&chars[2..]), None);
 }
