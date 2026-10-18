@@ -1,17 +1,21 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use procon2_protocol::{load_calibration_store, CalibrationStore};
+use procon2_protocol::CalibrationStore;
 use procon2_transport::sysfs::scan_usb_devices;
-use procon2_transport::{BleCandidate, BleScanner, DiscoveredDevice, UsbController, UsbHotplug};
+use procon2_transport::{BleCandidate, BleScanner, DiscoveredDevice, HotplugEvent, UsbHotplug};
 use procon2_virtual::{ButtonLayout, VirtualBackendKind};
-use tokio::sync::mpsc;
+use tokio::signal::unix::{signal, SignalKind};
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-use crate::session::{run_ble_session, run_usb_session, SessionConfig};
+use crate::session::SessionConfig;
+use crate::spawn::{load_store, spawn_ble_task, spawn_usb_task, SessionDone};
 
 const MAX_PLAYERS: usize = 4;
+const BLE_BASE_BACKOFF: Duration = Duration::from_secs(2);
+const BLE_MAX_BACKOFF: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct DaemonConfig {
@@ -19,36 +23,41 @@ pub struct DaemonConfig {
     pub layout: ButtonLayout,
     pub enable_ble: bool,
     pub enable_imu: bool,
+    pub auto_gyro: bool,
     pub cal_path: PathBuf,
 }
 
 struct Manager {
     cfg: DaemonConfig,
-    store: CalibrationStore,
     slots: [bool; MAX_PLAYERS],
     active: HashMap<String, (usize, JoinHandle<()>)>,
-    done_tx: mpsc::Sender<String>,
-    done_rx: mpsc::Receiver<String>,
+    backoff: HashMap<String, (u32, Instant)>,
+    cal_tx: watch::Sender<CalibrationStore>,
+    stop_tx: watch::Sender<bool>,
+    done_tx: mpsc::Sender<SessionDone>,
+    done_rx: mpsc::Receiver<SessionDone>,
 }
 
 impl Manager {
     fn new(cfg: DaemonConfig) -> Self {
-        let store = load_calibration_store(&cfg.cal_path).unwrap_or_else(|err| {
-            tracing::warn!(
-                "failed to load calibration {}: {err}",
-                cfg.cal_path.display()
-            );
-            CalibrationStore::default()
-        });
+        let (cal_tx, _) = watch::channel(load_store(&cfg.cal_path));
+        let (stop_tx, _) = watch::channel(false);
         let (done_tx, done_rx) = mpsc::channel(16);
         Self {
             cfg,
-            store,
             slots: [false; MAX_PLAYERS],
             active: HashMap::new(),
+            backoff: HashMap::new(),
+            cal_tx,
+            stop_tx,
             done_tx,
             done_rx,
         }
+    }
+
+    fn reload_calibration(&self) {
+        let _ = self.cal_tx.send(load_store(&self.cfg.cal_path));
+        tracing::info!("reloaded calibration from {}", self.cfg.cal_path.display());
     }
 
     fn alloc_slot(&mut self) -> Option<usize> {
@@ -57,10 +66,18 @@ impl Manager {
         Some(idx)
     }
 
-    fn release_finished(&mut self, id: &str) {
-        if let Some((slot, _)) = self.active.remove(id) {
+    fn release_finished(&mut self, done: SessionDone) {
+        if let Some((slot, _)) = self.active.remove(&done.id) {
             self.slots[slot] = false;
-            tracing::info!("player {} disconnected ({id})", slot + 1);
+            if done.connected {
+                self.backoff.remove(&done.id);
+                tracing::info!("player {} disconnected ({})", slot + 1, done.id);
+            } else {
+                let prev = self.backoff.get(&done.id).map_or(0, |v| v.0);
+                let exp = prev.saturating_add(1).min(4);
+                let wait = (BLE_BASE_BACKOFF * (1u32 << exp)).min(BLE_MAX_BACKOFF);
+                self.backoff.insert(done.id, (exp, Instant::now() + wait));
+            }
         }
     }
 
@@ -72,41 +89,30 @@ impl Manager {
             tracing::warn!("all {MAX_PLAYERS} slots in use, ignoring {}", dev.id);
             return;
         };
-        let session_cfg = self.session_cfg(slot + 1, dev.cal_key());
+        let scfg = self.session_cfg(slot + 1, dev.cal_key());
         let id = dev.id.clone();
-        let done_tx = self.done_tx.clone();
-        let handle = tokio::spawn(async move {
-            match UsbController::open(&dev, session_cfg.player).await {
-                Ok((ctrl, factory)) => {
-                    run_usb_session(ctrl, &dev, factory, session_cfg).await;
-                }
-                Err(err) => tracing::error!("usb open failed for {}: {err}", dev.id),
-            }
-            let _ = done_tx.send(dev.id).await;
-        });
+        let handle = spawn_usb_task(dev, scfg, self.done_tx.clone());
         self.active.insert(id, (slot, handle));
     }
 
     fn spawn_ble(&mut self, scanner: &BleScanner, cand: BleCandidate) {
-        if self.active.contains_key(&cand.address) {
+        if self.active.contains_key(&cand.address) || self.in_backoff(&cand.address) {
             return;
         }
         let Some(slot) = self.alloc_slot() else {
             return;
         };
         let cal_key = format!("057e:2069:{}", cand.address);
-        let session_cfg = self.session_cfg(slot + 1, cal_key);
+        let scfg = self.session_cfg(slot + 1, cal_key);
         let id = cand.address.clone();
-        let conn = scanner.connection().clone();
-        let done_tx = self.done_tx.clone();
-        let handle = tokio::spawn(async move {
-            match procon2_transport::BleController::connect(conn, &cand, session_cfg.player).await {
-                Ok((ctrl, factory)) => run_ble_session(ctrl, &cand, factory, session_cfg).await,
-                Err(err) => tracing::debug!("ble connect failed for {}: {err}", cand.address),
-            }
-            let _ = done_tx.send(cand.address).await;
-        });
+        let handle = spawn_ble_task(scanner, cand, scfg, self.done_tx.clone());
         self.active.insert(id, (slot, handle));
+    }
+
+    fn in_backoff(&self, id: &str) -> bool {
+        self.backoff
+            .get(id)
+            .is_some_and(|&(_, retry_at)| Instant::now() < retry_at)
     }
 
     fn session_cfg(&self, player: usize, cal_key: String) -> SessionConfig {
@@ -115,41 +121,46 @@ impl Manager {
             backend: self.cfg.backend,
             layout: self.cfg.layout,
             enable_imu: self.cfg.enable_imu,
-            user_cal: self.store.get(&cal_key).cloned(),
+            auto_gyro: self.cfg.auto_gyro,
+            cal_key,
+            cal_rx: self.cal_tx.subscribe(),
+            stop_rx: self.stop_tx.subscribe(),
         }
     }
 
     async fn shutdown(&mut self) {
-        for (_, (_, handle)) in self.active.drain() {
-            handle.abort();
-        }
+        let _ = self.stop_tx.send(true);
+        let handles: Vec<JoinHandle<()>> = self.active.drain().map(|(_, (_, h))| h).collect();
+        let _ = tokio::time::timeout(Duration::from_millis(500), async {
+            for h in handles {
+                let _ = h.await;
+            }
+        })
+        .await;
     }
 }
 
 pub async fn run(cfg: DaemonConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut mgr = Manager::new(cfg.clone());
     let mut hotplug = UsbHotplug::bind().ok();
-    let ble = if cfg.enable_ble {
+    let mut ble = if cfg.enable_ble {
         BleScanner::connect().await.ok()
     } else {
         None
     };
+    let mut sigterm = signal(SignalKind::terminate())?;
+    let mut sighup = signal(SignalKind::hangup())?;
     scan_usb_into(&mut mgr);
-    let mut ble_tick = tokio::time::interval(Duration::from_secs(3));
+    let mut ble_tick = tokio::time::interval(Duration::from_secs(5));
     loop {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => break,
-            Some(id) = mgr.done_rx.recv() => mgr.release_finished(&id),
-            ev = wait_hotplug(&mut hotplug) => {
-                if ev.is_some() {
-                    scan_usb_into(&mut mgr);
-                }
-            }
-            _ = ble_tick.tick(), if ble.is_some() => {
-                if let Some(scanner) = &ble {
-                    scan_ble_into(&mut mgr, scanner).await;
-                }
-            }
+            _ = sigterm.recv() => break,
+            _ = sighup.recv() => mgr.reload_calibration(),
+            Some(done) = mgr.done_rx.recv() => mgr.release_finished(done),
+            ev = wait_hotplug(&mut hotplug) => if ev.is_some() { scan_usb_into(&mut mgr); },
+            _ = wait_ble_change(&mut ble) => scan_ble_into(&mut mgr, &ble).await,
+            _ = ble_tick.tick(), if ble.is_some() => scan_ble_into(&mut mgr, &ble).await,
         }
     }
     mgr.shutdown().await;
@@ -162,17 +173,26 @@ fn scan_usb_into(mgr: &mut Manager) {
     }
 }
 
-async fn scan_ble_into(mgr: &mut Manager, scanner: &BleScanner) {
-    if let Ok(cands) = scanner.scan().await {
-        for cand in cands {
-            mgr.spawn_ble(scanner, cand);
+async fn scan_ble_into(mgr: &mut Manager, scanner: &Option<BleScanner>) {
+    if let Some(sc) = scanner {
+        if let Ok(cands) = sc.scan().await {
+            for cand in cands {
+                mgr.spawn_ble(sc, cand);
+            }
         }
     }
 }
 
-async fn wait_hotplug(hotplug: &mut Option<UsbHotplug>) -> Option<procon2_transport::HotplugEvent> {
+async fn wait_hotplug(hotplug: &mut Option<UsbHotplug>) -> Option<HotplugEvent> {
     match hotplug {
         Some(hp) => hp.next_event().await.ok(),
+        None => std::future::pending().await,
+    }
+}
+
+async fn wait_ble_change(scanner: &mut Option<BleScanner>) {
+    match scanner {
+        Some(sc) => sc.wait_for_change().await,
         None => std::future::pending().await,
     }
 }

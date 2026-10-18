@@ -2,6 +2,7 @@ mod calibrate;
 mod daemon;
 mod monitor;
 mod session;
+mod spawn;
 
 use std::path::PathBuf;
 
@@ -64,6 +65,8 @@ enum Command {
         no_ble: bool,
         #[arg(long, help = "Disable virtual IMU sensor device")]
         no_imu: bool,
+        #[arg(long, help = "Disable automatic stationary gyro drift tracking")]
+        no_auto_gyro: bool,
         #[arg(long, help = "Path to calibration TOML file")]
         calibration: Option<PathBuf>,
     },
@@ -99,6 +102,7 @@ async fn main() {
         layout: LayoutArg::Nintendo,
         no_ble: false,
         no_imu: false,
+        no_auto_gyro: false,
         calibration: None,
     });
     if let Err(err) = dispatch(cmd).await {
@@ -109,13 +113,7 @@ async fn main() {
 
 async fn dispatch(cmd: Command) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
-        Command::Run {
-            backend,
-            layout,
-            no_ble,
-            no_imu,
-            calibration,
-        } => run_daemon(backend, layout, !no_ble, !no_imu, calibration).await,
+        Command::Run { .. } => run_from_cmd(cmd).await,
         Command::Calibrate {
             no_ble,
             deadzone,
@@ -129,18 +127,24 @@ async fn dispatch(cmd: Command) -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-async fn run_daemon(
-    backend: BackendArg,
-    layout: LayoutArg,
-    enable_ble: bool,
-    enable_imu: bool,
-    calibration: Option<PathBuf>,
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn run_from_cmd(cmd: Command) -> Result<(), Box<dyn std::error::Error>> {
+    let Command::Run {
+        backend,
+        layout,
+        no_ble,
+        no_imu,
+        no_auto_gyro,
+        calibration,
+    } = cmd
+    else {
+        return Ok(());
+    };
     let cfg = daemon::DaemonConfig {
         backend: backend.into(),
         layout: layout.into(),
-        enable_ble,
-        enable_imu,
+        enable_ble: !no_ble,
+        enable_imu: !no_imu,
+        auto_gyro: !no_auto_gyro,
         cal_path: calibration.unwrap_or_else(procon2_protocol::default_config_path),
     };
     daemon::run(cfg).await
