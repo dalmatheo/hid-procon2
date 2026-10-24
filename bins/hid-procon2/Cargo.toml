@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 clap.workspace = true
+libc.workspace = true
 procon2-protocol = { path = "../../crates/procon2-protocol" }
 procon2-transport = { path = "../../crates/procon2-transport" }
 procon2-virtual = { path = "../../crates/procon2-virtual" }

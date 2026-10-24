@@ -1,5 +1,6 @@
 mod calibrate;
 mod daemon;
+mod inspect;
 mod monitor;
 mod session;
 mod spawn;
@@ -89,6 +90,17 @@ enum Command {
         #[arg(long, help = "Disable BLE discovery")]
         no_ble: bool,
     },
+    #[command(about = "Inspect connected controllers, SPI flash, GATT, and raw reports")]
+    Inspect {
+        #[arg(
+            long,
+            default_value_t = 4,
+            help = "Number of raw input frames to print"
+        )]
+        frames: usize,
+        #[arg(long, help = "Disable BLE discovery")]
+        no_ble: bool,
+    },
 }
 
 #[tokio::main]
@@ -124,6 +136,7 @@ async fn dispatch(cmd: Command) -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::Monitor { no_ble } => monitor::run_monitor(!no_ble).await,
         Command::RumbleTest { no_ble } => monitor::run_rumble_test(!no_ble).await,
+        Command::Inspect { frames, no_ble } => inspect::run_inspect(frames, !no_ble).await,
     }
 }
 

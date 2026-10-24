@@ -112,5 +112,34 @@ fn persist_cal(
     store.set(key, cal);
     save_calibration_store(path, &store)?;
     println!("Saved calibration to {}", path.display());
+    let reloaded = notify_running_daemons();
+    if reloaded > 0 {
+        println!("Sent SIGHUP to {reloaded} running hid-procon2 instance(s)");
+    }
     Ok(())
+}
+
+fn notify_running_daemons() -> usize {
+    let me = std::process::id();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return 0;
+    };
+    let mut count = 0usize;
+    for entry in entries.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        if pid == me {
+            continue;
+        }
+        let comm = std::fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
+        if comm.trim() == "hid-procon2" {
+            // SAFETY: Standard POSIX signal delivery to another hid-procon2 process.
+            let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGHUP) };
+            if rc == 0 {
+                count += 1;
+            }
+        }
+    }
+    count
 }
