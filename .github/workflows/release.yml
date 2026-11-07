@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to package and publish (e.g. v0.1.0)"
+        required: true
+        type: string
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  verify-version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify Cargo and PKGBUILD versions match tag
+        id: meta
+        run: |
+          TAG_NAME="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG_NAME#v}"
+          CARGO_VER=$(python3 -c '
+          import pathlib, re
+          text = pathlib.Path("Cargo.toml").read_text()
+          m = re.search(r"\[workspace\.package\][^\[]*?^version\s*=\s*\"([^\"]+)\"", text, re.M | re.S)
+          assert m, "missing workspace version"
+          print(m.group(1))
+          ')
+          if [ "$CARGO_VER" != "$VERSION" ]; then
+            echo "Tag version ($VERSION) does not match Cargo.toml ($CARGO_VER)" >&2
+            exit 1
+          fi
+          for pkg in packaging/*/PKGBUILD packaging/aur/*/PKGBUILD; do
+            PKG_VER=$(sed -n 's/^pkgver=//p' "$pkg" | head -n1)
+            if [ "$PKG_VER" != "$VERSION" ]; then
+              echo "$pkg has pkgver=$PKG_VER, expected $VERSION" >&2
+              exit 1
+            fi
+          done
+          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  create-release:
+    needs: [build, verify-version]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ needs.verify-version.outputs.tag }}
+      version: ${{ needs.verify-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download built binary
+        uses: actions/download-artifact@v8
+        with:
+          name: hid-procon2-binaries
+          path: dist-bins
+
+      - name: Package release assets
+        run: |
+          TAG="${{ needs.verify-version.outputs.tag }}"
+          mkdir -p release-assets
+          chmod +x dist-bins/hid-procon2
+
+          cp "dist-bins/hid-procon2" "release-assets/hid-procon2-${TAG}-x86_64"
+          stage="$(mktemp -d)"
+          install -Dm755 "dist-bins/hid-procon2" "$stage/hid-procon2/hid-procon2"
+          install -Dm644 "udev/99-hid-procon2.rules" "$stage/hid-procon2/udev/99-hid-procon2.rules"
+          install -Dm644 "systemd/hid-procon2.service" "$stage/hid-procon2/systemd/hid-procon2.service"
+          install -Dm644 "README.md" "$stage/hid-procon2/README.md"
+          install -Dm644 "LICENSE" "$stage/hid-procon2/LICENSE"
+          tar -C "$stage" -czf "release-assets/hid-procon2-${TAG}-x86_64.tar.gz" hid-procon2
+          rm -rf "$stage"
+
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+
+      - name: Extract release notes from CHANGELOG.md
+        id: create_body
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('node:fs');
+            const lines = fs.readFileSync('./CHANGELOG.md', 'utf8').split("\n");
+            let changelog = "";
+            for (const line of lines) {
+              if (line.trim() === "___") break;
+              changelog += line + "\n";
+            }
+            return changelog.trim();
+          result-encoding: string
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.verify-version.outputs.tag }}
+          name: ${{ needs.verify-version.outputs.tag }}
+          body: ${{ steps.create_body.outputs.result }}
+          files: release-assets/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish-aur:
+    needs: [create-release]
+    uses: ./.github/workflows/aur.yml
+    with:
+      tag: ${{ needs.create-release.outputs.tag }}
+      package: all
+    secrets: inherit

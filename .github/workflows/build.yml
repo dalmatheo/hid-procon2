@@ -1,0 +1,53 @@
+name: Build and Check
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify formatting and lockfile
+        run: |
+          cargo fmt --all -- --check
+          cargo metadata --locked --format-version 1 > /dev/null
+          git diff --exit-code Cargo.toml Cargo.lock
+
+      - name: Lint with Clippy
+        run: cargo clippy --no-deps --workspace --all-targets --locked -- -D warnings
+
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+
+      - name: Vulnerability check
+        run: cargo audit
+
+      - name: Build release binary
+        run: cargo build --release --locked --bins
+
+      - name: Upload built binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: hid-procon2-binaries
+          path: target/release/hid-procon2
+          if-no-files-found: error

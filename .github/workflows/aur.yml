@@ -1,0 +1,146 @@
+name: Publish to AUR
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.1.0)"
+        required: true
+        type: string
+      package:
+        description: "Package to publish (all, hid-procon2, hid-procon2-bin)"
+        required: false
+        default: "all"
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.1.0)"
+        required: true
+        type: string
+      package:
+        description: "Package to publish"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - hid-procon2
+          - hid-procon2-bin
+
+jobs:
+  check-auth:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.auth.outputs.ready }}
+    steps:
+      - name: Check AUR SSH key secret
+        id: auth
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -n "$AUR_SSH_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::AUR_SSH_PRIVATE_KEY secret is not configured; skipping AUR publish."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish-packages:
+    needs: [check-auth]
+    if: needs.check-auth.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - hid-procon2
+          - hid-procon2-bin
+    steps:
+      - name: Skip unselected package
+        id: filter
+        run: |
+          WANT="${{ inputs.package || 'all' }}"
+          PKG="${{ matrix.package }}"
+          if [ "$WANT" = "all" ] || [ "$WANT" = "$PKG" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install tools in Arch container
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          pacman -Syu --noconfirm --needed git openssh curl
+          useradd -m builder || true
+
+      - name: Check out repository
+        if: steps.filter.outputs.run == 'true'
+        uses: actions/checkout@v7
+
+      - name: Compute tarball SHA256
+        if: steps.filter.outputs.run == 'true'
+        id: tarball
+        run: |
+          PKG="${{ matrix.package }}"
+          TAG="${{ inputs.tag }}"
+          VER="${TAG#v}"
+          if [ "$PKG" = "hid-procon2-bin" ]; then
+            URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/hid-procon2-${TAG}-x86_64.tar.gz"
+          else
+            URL="https://github.com/${{ github.repository }}/archive/refs/tags/${TAG}.tar.gz"
+          fi
+          curl -fLsS "$URL" -o "/tmp/${PKG}-${VER}.tar.gz"
+          SUM="$(sha256sum "/tmp/${PKG}-${VER}.tar.gz" | awk '{print $1}')"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SUM" >> "$GITHUB_OUTPUT"
+
+      - name: Publish ${{ matrix.package }} to AUR
+        if: steps.filter.outputs.run == 'true'
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+          AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+        run: |
+          PKG="${{ matrix.package }}"
+          VER="${{ steps.tarball.outputs.version }}"
+          SUM="${{ steps.tarball.outputs.sha256 }}"
+          AUTHOR_NAME="${AUR_USERNAME:-dalmatheo}"
+          AUTHOR_EMAIL="${AUR_EMAIL:-${{ github.actor }}@users.noreply.github.com}"
+
+          mkdir -p ~/.ssh
+          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host aur.archlinux.org\n  IdentityFile ~/.ssh/aur\n  IdentitiesOnly yes\n' > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+
+          rm -rf /tmp/aur-repo
+          git clone "ssh://aur@aur.archlinux.org/${PKG}.git" /tmp/aur-repo
+          cd /tmp/aur-repo
+          git checkout -B master
+          git config user.name "$AUTHOR_NAME"
+          git config user.email "$AUTHOR_EMAIL"
+
+          cp "${GITHUB_WORKSPACE}/packaging/aur/${PKG}/PKGBUILD" PKGBUILD
+          for inst in "${GITHUB_WORKSPACE}/packaging/aur/${PKG}/"*.install; do
+            [ -f "$inst" ] && cp "$inst" .
+          done
+          sed -i "s/^pkgver=.*/pkgver=${VER}/" PKGBUILD
+          sed -i "s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+          sed -i "s/^sha256sums=.*/sha256sums=('${SUM}')/" PKGBUILD
+
+          chown -R builder:builder /tmp/aur-repo
+          su -s /bin/bash builder -c "cd /tmp/aur-repo && makepkg --printsrcinfo > .SRCINFO"
+
+          git add PKGBUILD .SRCINFO
+          for inst in *.install; do
+            [ -f "$inst" ] && git add "$inst"
+          done
+          if ! git diff --cached --quiet; then
+            git commit -m "Update ${PKG} to v${VER}"
+            git push origin HEAD:master
+          else
+            echo "${PKG} is already up to date at v${VER}"
+          fi
