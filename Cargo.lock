@@ -350,6 +350,7 @@ name = "hid-procon2"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "libc",
  "procon2-protocol",
  "procon2-transport",
  "procon2-virtual",
