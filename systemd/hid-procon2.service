@@ -4,8 +4,13 @@ After=bluetooth.target network.target
 
 [Service]
 ExecStart=/usr/bin/hid-procon2 run
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
 StandardOutput=journal
 StandardError=journal
 

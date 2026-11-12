@@ -5,24 +5,31 @@ Linux userspace HID driver for the Nintendo Switch 2 Pro Controller (`057e:2069`
 ## Features
 
 - USB and Bluetooth Low Energy (BLE) transport via Linux `usbfs`/`hidraw` and BlueZ D-Bus (`org.bluez`)
+- Event-driven USB netlink hotplug and BLE `InterfacesAdded` discovery with retry backoff
 - All 21 controller buttons including GL, GR back paddles, Capture, Home, and Chat/C
-- 12-bit stick unpacking with SPI factory calibration, TOML user overrides, and radial deadzone
-- 6-axis IMU (accelerometer and gyroscope) exposed through a paired `INPUT_PROP_ACCELEROMETER` device or UHID report descriptor
-- 40-bit HD Rumble 2 encoding driven from kernel `EV_FF` (`FF_RUMBLE`) or UHID output reports
-- Up to 4 simultaneous controllers with player LED assignment and USB netlink hotplug
-- Choice of virtual output backend (`uinput` or `uhid`) and face button layout (`nintendo` or `xbox`)
+- Optional per-controller button remapping and gyro ratchet/toggle bindings in `calibration.toml`
+- 12-bit stick unpacking with SPI user/factory calibration, zero kernel fuzz, and radial deadzone
+- 6-axis IMU with frame-counter timestamps and optional stationary gyro drift tracking
+- 40-bit HD Rumble 2 encoding driven from `FF_RUMBLE`/`FF_PERIODIC` (with replay duration, delay, and multi-effect mixing) or UHID output reports
+- Desktop battery reporting via a standalone UHID battery descriptor in `uinput` mode (or native HID battery in `uhid` mode)
+- Up to 4 simultaneous controllers with player LED assignment, `SIGHUP` live calibration reload, and graceful `SIGTERM` shutdown
 
-## Build
+## Installation
+
+### Arch Linux (AUR)
 
 ```sh
-cargo build --release --workspace --offline
+yay -S hid-procon2      # build from source
+yay -S hid-procon2-bin  # prebuilt x86_64 binary
 ```
 
-The compiled binary is written to `target/release/hid-procon2`.
+### Build from source
 
-## Permissions and Service Setup
+```sh
+cargo build --release --workspace --locked
+```
 
-Install the udev rules so your user session can access the controller, `/dev/uinput`, and `/dev/uhid` without running as root:
+Install udev rules so your user session can access the controller, `/dev/uinput`, and `/dev/uhid` without root:
 
 ```sh
 sudo cp udev/99-hid-procon2.rules /etc/udev/rules.d/
@@ -40,34 +47,43 @@ sudo systemctl enable --now hid-procon2
 
 ## Usage
 
-Run the daemon (defaults to `--backend uinput --layout nintendo` with BLE and IMU enabled):
+Run the daemon (defaults to `--backend uinput --layout nintendo` with BLE, IMU, and auto gyro drift enabled):
 
 ```sh
 hid-procon2 run
 hid-procon2 run --backend uhid
 hid-procon2 run --layout xbox --no-ble
-hid-procon2 run --no-imu --calibration ~/.config/hid-procon2/calibration.toml
+hid-procon2 run --no-imu --no-auto-gyro --calibration ~/.config/hid-procon2/calibration.toml
 ```
 
-Calibrate stick center, full travel range, and stationary gyro bias:
+Calibrate stick center, full travel range, and stationary gyro bias (automatically sends `SIGHUP` to any running `hid-procon2` instance to reload live):
 
 ```sh
 hid-procon2 calibrate
 hid-procon2 calibrate --deadzone 0.04
 ```
 
-Calibration profiles are stored in `~/.config/hid-procon2/calibration.toml`, keyed by `vid:pid:serial` (or Bluetooth address for BLE). When no user entry exists for a USB controller, factory calibration read from SPI flash (`0x130a8`, `0x130e8`, `0x13040`) is used automatically.
+Calibration profiles live in `~/.config/hid-procon2/calibration.toml`, keyed by `vid:pid:serial` (or Bluetooth address for BLE). When no user entry exists, user SPI flash calibration (`0x1fc040`) is read first, falling back to factory blocks (`0x130a8`, `0x130e8`, `0x13040`).
 
-Inspect live buttons, sticks, IMU, and battery level:
+### Button Remapping and Gyro Ratchet
+
+You can add a `[controllers."<key>".remap.bindings]` table in `calibration.toml` to remap extra buttons or control gyro aiming:
+
+```toml
+[controllers."057e:2069:SERIAL".remap.bindings]
+gl = { type = "button", target = "l_stick" }
+gr = { type = "gyro_suppress" }
+chat = { type = "gyro_toggle" }
+```
+
+Available action types: `button` (with `target`), `gyro_enable` (hold to enable gyro), `gyro_suppress` (hold to pause gyro), `gyro_toggle`, and `disabled`. Reload live with `systemctl reload hid-procon2` or `kill -HUP $(pidof hid-procon2)`.
+
+### Diagnostics
 
 ```sh
 hid-procon2 monitor
-```
-
-Send a short two-band HD Rumble 2 test pulse:
-
-```sh
 hid-procon2 rumble-test
+hid-procon2 inspect --frames 4
 ```
 
 ## Bluetooth Low Energy Notes
