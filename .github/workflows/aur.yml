@@ -78,6 +78,8 @@ jobs:
       - name: Check out repository
         if: steps.filter.outputs.run == 'true'
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
 
       - name: Compute tarball SHA256
         if: steps.filter.outputs.run == 'true'

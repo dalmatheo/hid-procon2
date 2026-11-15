@@ -4,12 +4,18 @@ on:
   push:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
         description: "Release tag to package and publish (e.g. v0.1.0)"
         required: true
         type: string
+
+concurrency:
+  group: release-${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -26,7 +32,11 @@ jobs:
       - name: Verify Cargo and PKGBUILD versions match tag
         id: meta
         run: |
-          TAG_NAME="${{ inputs.tag || github.ref_name }}"
+          TAG_NAME="${{ inputs.tag || github.event.release.tag_name || github.ref_name }}"
+          if ! printf '%s' "$TAG_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Tag ($TAG_NAME) must match vX.Y.Z" >&2
+            exit 1
+          fi
           VERSION="${TAG_NAME#v}"
           CARGO_VER=$(python3 -c '
           import pathlib, re
