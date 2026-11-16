@@ -347,7 +347,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hid-procon2"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "libc",
@@ -523,7 +523,7 @@ dependencies = [
 
 [[package]]
 name = "procon2-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bitflags",
  "dirs",
@@ -534,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "procon2-transport"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures-util",
  "libc",
@@ -547,7 +547,7 @@ dependencies = [
 
 [[package]]
 name = "procon2-virtual"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "procon2-protocol",

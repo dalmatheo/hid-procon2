@@ -1,3 +1,11 @@
+## v0.1.1 - 2026-11-16
+
+- Trigger release and AUR publishing automatically when a GitHub Release is published as well as on `vX.Y.Z` tag pushes
+- Fix OpenSSH host-key and key path resolution inside the Arch container in `.github/workflows/aur.yml` using explicit `/tmp` paths and `GIT_SSH_COMMAND`
+- Restore root ownership and mark `/tmp/aur-repo` as a safe directory after generating `.SRCINFO` as `builder`
+
+___
+
 ## v0.1.0 - 2026-11-12
 
 - Initial Rust Linux userspace HID driver for the Nintendo Switch 2 Pro Controller (`057e:2069`)
