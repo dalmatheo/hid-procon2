@@ -111,12 +111,11 @@ jobs:
           AUTHOR_NAME="${AUR_USERNAME:-dalmatheo}"
           AUTHOR_EMAIL="${AUR_EMAIL:-${{ github.actor }}@users.noreply.github.com}"
 
-          mkdir -p ~/.ssh
-          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
-          chmod 600 ~/.ssh/aur
-          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
-          printf 'Host aur.archlinux.org\n  IdentityFile ~/.ssh/aur\n  IdentitiesOnly yes\n' > ~/.ssh/config
-          chmod 600 ~/.ssh/config
+          printf '%s\n' "$AUR_SSH_KEY" | tr -d '\r' > /tmp/aur_key
+          chmod 600 /tmp/aur_key
+          ssh-keyscan aur.archlinux.org > /tmp/aur_known_hosts
+          test -s /tmp/aur_known_hosts
+          export GIT_SSH_COMMAND="ssh -i /tmp/aur_key -o IdentitiesOnly=yes -o UserKnownHostsFile=/tmp/aur_known_hosts -o StrictHostKeyChecking=yes"
 
           rm -rf /tmp/aur-repo
           git clone "ssh://aur@aur.archlinux.org/${PKG}.git" /tmp/aur-repo
@@ -135,6 +134,8 @@ jobs:
 
           chown -R builder:builder /tmp/aur-repo
           su -s /bin/bash builder -c "cd /tmp/aur-repo && makepkg --printsrcinfo > .SRCINFO"
+          chown -R root:root /tmp/aur-repo
+          git config --global --add safe.directory /tmp/aur-repo
 
           git add PKGBUILD .SRCINFO
           for inst in *.install; do
@@ -146,3 +147,4 @@ jobs:
           else
             echo "${PKG} is already up to date at v${VER}"
           fi
+          rm -f /tmp/aur_key
