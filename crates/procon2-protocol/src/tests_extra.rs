@@ -1,6 +1,7 @@
 use crate::{
-    BatterySmoother, ButtonName, Buttons, ControllerCalibration, FrameTimestamp, GyroDriftTracker,
-    ImuSample, RemapAction, RemapProfile, RemapState, FRAME_PERIOD_US,
+    ble_init_packets, parse_ble_report, BatterySmoother, ButtonName, Buttons,
+    ControllerCalibration, FrameTimestamp, GyroDriftTracker, ImuSample, RemapAction, RemapProfile,
+    RemapState, FRAME_PERIOD_US, REPORT_ID_BLE_PROCON2, REPORT_ID_STANDARD,
 };
 
 #[cfg(test)]
@@ -105,4 +106,40 @@ fn calibration_toml_supports_remap() {
     let text = toml::to_string(&cal).unwrap();
     let parsed: ControllerCalibration = toml::from_str(&text).unwrap();
     assert_eq!(parsed, cal);
+}
+
+#[test]
+fn ble_init_packets_sequence_and_no_pairing() {
+    let pkts = ble_init_packets(1);
+    assert_eq!(pkts.len(), 5);
+    assert!(pkts
+        .iter()
+        .all(|p| p[0] != 0x15 && p[1] == 0x91 && p[2] == 0x01));
+    assert_eq!((pkts[0][0], pkts[0][3]), (0x0c, 0x02));
+    assert_eq!((pkts[1][0], pkts[1][3]), (0x0c, 0x04));
+    assert_eq!((pkts[2][0], pkts[2][3], pkts[2][8]), (0x03, 0x0a, 0x09));
+    assert_eq!((pkts[3][0], pkts[3][3]), (0x0a, 0x02));
+    assert_eq!((pkts[4][0], pkts[4][3], pkts[4][8]), (0x09, 0x07, 0x01));
+}
+
+#[test]
+fn parse_ble_report_supports_0x0e_and_shifted() {
+    let mut r0e = [0u8; 64];
+    r0e[0] = REPORT_ID_BLE_PROCON2;
+    r0e[1] = 42;
+    r0e[3] = Buttons::A.bits() as u8;
+    let parsed = parse_ble_report(&r0e).unwrap();
+    assert_eq!(parsed.report_id, REPORT_ID_BLE_PROCON2);
+    assert_eq!(parsed.counter, 42);
+    assert!(parsed.buttons.contains(Buttons::A));
+
+    let mut shifted = [0u8; 63];
+    shifted[0] = 7;
+    shifted[2] = Buttons::B.bits() as u8;
+    let parsed_shifted = parse_ble_report(&shifted).unwrap();
+    assert_eq!(parsed_shifted.report_id, REPORT_ID_STANDARD);
+    assert_eq!(parsed_shifted.counter, 7);
+    assert!(parsed_shifted.buttons.contains(Buttons::B));
+
+    assert!(parse_ble_report(&[0xaa; 20]).is_none());
 }

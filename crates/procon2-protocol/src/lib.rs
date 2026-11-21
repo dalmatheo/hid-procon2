@@ -25,8 +25,8 @@ pub use imu::{
 };
 pub use remap::{ButtonName, RemapAction, RemapProfile, RemapState};
 pub use report::{
-    parse_ble_report, parse_usb_report, BatterySmoother, InputReport, REPORT_ID_EXTENDED,
-    REPORT_ID_STANDARD,
+    parse_ble_report, parse_usb_report, BatterySmoother, InputReport, REPORT_ID_BLE_PROCON2,
+    REPORT_ID_EXTENDED, REPORT_ID_STANDARD,
 };
 pub use rumble::{
     build_ble_rumble_report, build_ble_stop_report, build_usb_rumble_report, build_usb_stop_report,
@@ -43,6 +43,8 @@ pub const NS2_BLE_COMPANY_ID: u16 = 0x0553;
 
 pub const BLE_SERVICE_UUID: &str = "ab7de9be-89fe-49ad-828f-118f09df7fd0";
 pub const BLE_INPUT_NOTIFY_UUID: &str = "ab7de9be-89fe-49ad-828f-118f09df7fd2";
+pub const BLE_PROCON2_INPUT_UUID: &str = "7492866c-ec3e-4619-8258-32755ffcc0f8";
+pub const BLE_PROCON2_OUTPUT_UUID: &str = "cc483f51-9258-427d-a939-630c31f72b05";
 pub const BLE_RUMBLE_WRITE_UUID: &str = "ab7de9be-89fe-49ad-828f-118f09df7fdf";
 pub const BLE_RUMBLE_CMD_UUID: &str = "ce49a830-dced-48ae-931e-c8cf88aadbea";
 pub const BLE_CMD_WRITE_UUID: &str = "649d4ac9-8eb7-4e6c-af44-1ea54fe5f005";

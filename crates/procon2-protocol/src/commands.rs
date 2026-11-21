@@ -53,6 +53,7 @@ pub fn ble_init_packets(player: u8) -> Vec<Vec<u8>> {
     vec![
         build_command(0x0c, Transport::Ble, 0x02, &[FEATURE_MASK_FULL, 0, 0, 0]),
         build_command(0x0c, Transport::Ble, 0x04, &[FEATURE_MASK_FULL, 0, 0, 0]),
+        set_input_report_mode(Transport::Ble, 0x09),
         enable_haptics(Transport::Ble),
         set_player_leds(Transport::Ble, player),
     ]

@@ -4,6 +4,7 @@ use crate::stick::{unpack_stick, RawStick};
 
 pub const REPORT_ID_EXTENDED: u8 = 0x05;
 pub const REPORT_ID_STANDARD: u8 = 0x09;
+pub const REPORT_ID_BLE_PROCON2: u8 = 0x0e;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct InputReport {
@@ -43,10 +44,18 @@ pub fn parse_ble_report(data: &[u8]) -> Option<InputReport> {
     if data.len() < 11 {
         return None;
     }
-    if data.len() == 63 && data[0] != REPORT_ID_STANDARD && data[0] != REPORT_ID_EXTENDED {
+    if data.len() >= 12
+        && matches!(
+            data[0],
+            REPORT_ID_STANDARD | REPORT_ID_EXTENDED | REPORT_ID_BLE_PROCON2
+        )
+    {
+        return Some(parse_with_id(data[0], data));
+    }
+    if data.len() == 63 {
         return Some(parse_shifted_ble(data));
     }
-    parse_usb_report(data)
+    None
 }
 
 fn parse_with_id(report_id: u8, data: &[u8]) -> InputReport {
