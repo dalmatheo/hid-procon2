@@ -10,10 +10,11 @@ use zbus::proxy::SignalStream;
 use zbus::Connection;
 
 use crate::ble_dbus::{
-    connect_device, disconnect_device, find_adapter_path, find_candidates, get_managed_objects,
-    list_characteristics, select_input_characteristic, start_le_discovery, subscribe_device_props,
-    subscribe_interfaces_added, write_char_command, BleCandidate, GattCharInfo,
+    find_adapter_info, find_candidates, get_managed_objects, list_characteristics,
+    select_input_characteristic, start_le_discovery, subscribe_device_props,
+    subscribe_interfaces_added, BleCandidate, GattCharInfo,
 };
+use crate::ble_gatt::{connect_device, disconnect_device, write_char_command};
 use crate::ble_notify::{open_notify_stream, read_notify_raw, wait_disconnected, NotifyStream};
 use crate::ble_spi::read_ble_calibration;
 use crate::TransportError;
@@ -27,8 +28,8 @@ impl BleScanner {
     pub async fn connect() -> Result<Self, TransportError> {
         let conn = Connection::system().await?;
         let objects = get_managed_objects(&conn).await?;
-        if let Some(adapter) = find_adapter_path(&objects) {
-            let _ = start_le_discovery(&conn, &adapter).await;
+        if let Some(adapter) = find_adapter_info(&objects) {
+            let _ = start_le_discovery(&conn, &adapter.path).await;
         }
         let added = subscribe_interfaces_added(&conn).await.ok();
         Ok(Self { conn, added })

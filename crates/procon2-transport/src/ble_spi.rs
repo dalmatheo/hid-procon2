@@ -10,7 +10,8 @@ use procon2_protocol::{
 use zbus::zvariant::OwnedValue;
 use zbus::{Connection, Proxy};
 
-use crate::ble_dbus::{start_notify, write_char_command, BLUEZ_SERVICE, IFACE_CHAR, IFACE_PROPS};
+use crate::ble_dbus::{BLUEZ_SERVICE, IFACE_CHAR, IFACE_PROPS};
+use crate::ble_gatt::{start_notify, write_char_command};
 
 const BLE_SPI_TIMEOUT: Duration = Duration::from_millis(150);
 

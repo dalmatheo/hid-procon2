@@ -8,9 +8,8 @@ use zbus::proxy::SignalStream;
 use zbus::zvariant::OwnedValue;
 use zbus::{Connection, Proxy};
 
-use crate::ble_dbus::{
-    acquire_notify_fd, start_notify, BLUEZ_SERVICE, IFACE_CHAR, IFACE_DEVICE, IFACE_PROPS,
-};
+use crate::ble_dbus::{BLUEZ_SERVICE, IFACE_CHAR, IFACE_DEVICE, IFACE_PROPS};
+use crate::ble_gatt::{acquire_notify_fd, start_notify};
 use crate::TransportError;
 
 pub enum NotifyStream {

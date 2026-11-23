@@ -1,5 +1,6 @@
 pub mod ble;
 pub mod ble_dbus;
+pub mod ble_gatt;
 pub mod ble_notify;
 pub mod ble_spi;
 pub mod hotplug;
@@ -26,6 +27,8 @@ pub enum TransportError {
     Protocol(String),
     #[error("dbus error: {0}")]
     Dbus(#[from] zbus::Error),
+    #[error("operation timed out: {0}")]
+    Timeout(&'static str),
     #[error("device disconnected")]
     Disconnected,
 }
