@@ -5,7 +5,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use futures_util::StreamExt;
 use tokio::io::unix::AsyncFd;
 use zbus::proxy::SignalStream;
-use zbus::zvariant::OwnedValue;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 use zbus::{Connection, Proxy};
 
 use crate::ble_dbus::{BLUEZ_SERVICE, IFACE_CHAR, IFACE_DEVICE, IFACE_PROPS};
@@ -13,24 +13,33 @@ use crate::ble_gatt::{acquire_notify_fd, start_notify};
 use crate::TransportError;
 
 pub enum NotifyStream {
-    Fd(AsyncFd<OwnedFd>),
     Dbus(Box<SignalStream<'static>>),
+    Fd(AsyncFd<OwnedFd>),
 }
 
 pub async fn open_notify_stream(
     conn: &Connection,
     char_path: &str,
 ) -> Result<NotifyStream, TransportError> {
-    if let Ok((owned, _)) = acquire_notify_fd(conn, char_path).await {
-        set_nonblocking(owned.as_raw_fd())?;
-        // SAFETY: OwnedFd owns the BlueZ notify socket for AsyncFd lifetime.
-        let async_fd = unsafe { AsyncFd::register(owned) }.map_err(|e| e.into_parts().1)?;
-        return Ok(NotifyStream::Fd(async_fd));
+    if start_notify(conn, char_path).await.is_ok() {
+        let proxy = Proxy::new(conn, BLUEZ_SERVICE, char_path.to_string(), IFACE_PROPS).await?;
+        let stream = proxy.receive_signal("PropertiesChanged").await?;
+        return Ok(NotifyStream::Dbus(Box::new(stream)));
     }
+    let (owned, _) = acquire_notify_fd(conn, char_path).await?;
+    set_nonblocking(owned.as_raw_fd())?;
+    // SAFETY: OwnedFd owns the BlueZ notify socket for AsyncFd lifetime.
+    let async_fd = unsafe { AsyncFd::register(owned) }.map_err(|e| e.into_parts().1)?;
+    Ok(NotifyStream::Fd(async_fd))
+}
+
+pub async fn open_cmd_notify_stream(
+    conn: &Connection,
+    char_path: &str,
+) -> Result<SignalStream<'static>, TransportError> {
     start_notify(conn, char_path).await?;
     let proxy = Proxy::new(conn, BLUEZ_SERVICE, char_path.to_string(), IFACE_PROPS).await?;
-    let stream = proxy.receive_signal("PropertiesChanged").await?;
-    Ok(NotifyStream::Dbus(Box::new(stream)))
+    Ok(proxy.receive_signal("PropertiesChanged").await?)
 }
 
 pub async fn read_notify_raw(
@@ -78,17 +87,26 @@ async fn read_notify_signal(stream: &mut SignalStream<'static>) -> Result<Vec<u8
             continue;
         }
         if let Some(val) = changed.get("Value") {
-            if let Ok(cloned) = val.try_clone() {
-                if let Ok(bytes) = Vec::<u8>::try_from(cloned) {
-                    return Ok(bytes);
-                }
+            if let Ok(bytes) = val.try_clone().and_then(Vec::<u8>::try_from) {
+                return Ok(bytes);
             }
         }
     }
     Err(TransportError::Disconnected)
 }
 
-pub async fn wait_disconnected(props: &mut Option<Box<SignalStream<'static>>>) {
+pub async fn wait_disconnected(
+    props: &mut Option<Box<SignalStream<'static>>>,
+    removed: &mut Option<Box<SignalStream<'static>>>,
+    device_path: &str,
+) {
+    tokio::select! {
+        _ = wait_props_disconnected(props) => {}
+        _ = wait_iface_removed(removed, device_path) => {}
+    }
+}
+
+async fn wait_props_disconnected(props: &mut Option<Box<SignalStream<'static>>>) {
     let Some(stream) = props else {
         std::future::pending::<()>().await;
         return;
@@ -102,10 +120,30 @@ pub async fn wait_disconnected(props: &mut Option<Box<SignalStream<'static>>>) {
         if iface != IFACE_DEVICE {
             continue;
         }
-        if let Some(val) = changed.get("Connected") {
-            if val.try_clone().ok().and_then(|v| bool::try_from(v).ok()) == Some(false) {
-                return;
-            }
+        if changed
+            .get("Connected")
+            .and_then(|v| v.try_clone().ok())
+            .and_then(|v| bool::try_from(v).ok())
+            == Some(false)
+        {
+            return;
+        }
+    }
+}
+
+async fn wait_iface_removed(removed: &mut Option<Box<SignalStream<'static>>>, device_path: &str) {
+    let Some(stream) = removed else {
+        std::future::pending::<()>().await;
+        return;
+    };
+    while let Some(msg) = stream.next().await {
+        let Ok((path, _ifaces)): Result<(OwnedObjectPath, Vec<String>), _> =
+            msg.body().deserialize()
+        else {
+            continue;
+        };
+        if path.as_str() == device_path {
+            return;
         }
     }
 }
