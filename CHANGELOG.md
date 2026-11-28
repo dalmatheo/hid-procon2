@@ -1,3 +1,13 @@
+## v0.1.2 - 2026-11-28
+
+- Fix BLE advertisement detection by unwrapping nested `zvariant` `Value::Value` wrappers in BlueZ `ManufacturerData`
+- Add Pro Controller 2 BLE GATT UUIDs (`7492866c-ec3e-4619-8258-32755ffcc0f8` input, `cc483f51-9258-427d-a939-630c31f72b05` output) and Report ID `0x0e` parsing
+- Subscribe to BLE command and input notifications before sending init/report-mode/Player LED commands so the controller locks onto its assigned player LED instead of continuing to search
+- Add bounded D-Bus timeouts across BlueZ calls, switch to `StartNotify`-first streaming with `AcquireNotify` fallback, and harden disconnect teardown (`StopNotify`, stream drop, `InterfacesRemoved` handling)
+- Restart LE discovery when powered off/stopped externally, set a friendly BlueZ `Device1.Alias` for desktop UIs like Blueman, log BLE connect attempts/failures, and purge stale unbonded BlueZ cache entries
+
+___
+
 ## v0.1.1 - 2026-11-16
 
 - Trigger release and AUR publishing automatically when a GitHub Release is published as well as on `vX.Y.Z` tag pushes
