@@ -10,6 +10,7 @@ use crate::session::{run_ble_session, run_usb_session, SessionConfig};
 pub struct SessionDone {
     pub id: String,
     pub connected: bool,
+    pub ble_path: Option<String>,
 }
 
 pub fn load_store(path: &Path) -> CalibrationStore {
@@ -39,6 +40,7 @@ pub fn spawn_usb_task(
             .send(SessionDone {
                 id: dev.id,
                 connected,
+                ble_path: None,
             })
             .await;
     })
@@ -52,13 +54,18 @@ pub fn spawn_ble_task(
 ) -> JoinHandle<()> {
     let conn = scanner.connection().clone();
     tokio::spawn(async move {
+        tracing::info!(
+            "connecting to BLE controller {} as player {}",
+            cand.address,
+            scfg.player
+        );
         let connected = match BleController::connect(conn, &cand, scfg.player).await {
             Ok((ctrl, factory)) => {
                 run_ble_session(ctrl, &cand, factory, scfg).await;
                 true
             }
             Err(err) => {
-                tracing::debug!("ble connect failed for {}: {err}", cand.address);
+                tracing::warn!("ble connect failed for {}: {err}", cand.address);
                 false
             }
         };
@@ -66,6 +73,7 @@ pub fn spawn_ble_task(
             .send(SessionDone {
                 id: cand.address,
                 connected,
+                ble_path: Some(cand.path),
             })
             .await;
     })

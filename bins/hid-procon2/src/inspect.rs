@@ -55,7 +55,10 @@ async fn inspect_ble(frames: usize) -> Result<(), Box<dyn std::error::Error>> {
     let cands = scanner.scan().await?;
     println!("BLE candidates: {}", cands.len());
     for c in &cands {
-        println!("  {} name={:?} path={}", c.address, c.name, c.path);
+        println!(
+            "  {} name={:?} alias={:?} connected={} path={}",
+            c.address, c.name, c.alias, c.connected, c.path
+        );
     }
     let Some(cand) = cands.first() else {
         return Ok(());

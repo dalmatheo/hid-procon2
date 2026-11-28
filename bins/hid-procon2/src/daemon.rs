@@ -66,19 +66,19 @@ impl Manager {
         Some(idx)
     }
 
-    fn release_finished(&mut self, done: SessionDone) {
-        if let Some((slot, _)) = self.active.remove(&done.id) {
-            self.slots[slot] = false;
-            if done.connected {
-                self.backoff.remove(&done.id);
-                tracing::info!("player {} disconnected ({})", slot + 1, done.id);
-            } else {
-                let prev = self.backoff.get(&done.id).map_or(0, |v| v.0);
-                let exp = prev.saturating_add(1).min(4);
-                let wait = (BLE_BASE_BACKOFF * (1u32 << exp)).min(BLE_MAX_BACKOFF);
-                self.backoff.insert(done.id, (exp, Instant::now() + wait));
-            }
+    fn release_finished(&mut self, done: SessionDone) -> Option<String> {
+        let (slot, _) = self.active.remove(&done.id)?;
+        self.slots[slot] = false;
+        if done.connected {
+            self.backoff.remove(&done.id);
+            tracing::info!("player {} disconnected ({})", slot + 1, done.id);
+            return None;
         }
+        let prev = self.backoff.get(&done.id).map_or(0, |v| v.0);
+        let exp = prev.saturating_add(1).min(4);
+        let wait = (BLE_BASE_BACKOFF * (1u32 << exp)).min(BLE_MAX_BACKOFF);
+        self.backoff.insert(done.id, (exp, Instant::now() + wait));
+        (exp >= 2).then_some(done.ble_path).flatten()
     }
 
     fn spawn_usb(&mut self, dev: DiscoveredDevice) {
@@ -157,7 +157,7 @@ pub async fn run(cfg: DaemonConfig) -> Result<(), Box<dyn std::error::Error>> {
             _ = tokio::signal::ctrl_c() => break,
             _ = sigterm.recv() => break,
             _ = sighup.recv() => mgr.reload_calibration(),
-            Some(done) = mgr.done_rx.recv() => mgr.release_finished(done),
+            Some(done) = mgr.done_rx.recv() => handle_finished(&mut mgr, &ble, done).await,
             ev = wait_hotplug(&mut hotplug) => if ev.is_some() { scan_usb_into(&mut mgr); },
             _ = wait_ble_change(&mut ble) => scan_ble_into(&mut mgr, &ble).await,
             _ = ble_tick.tick(), if ble.is_some() => scan_ble_into(&mut mgr, &ble).await,
@@ -170,6 +170,15 @@ pub async fn run(cfg: DaemonConfig) -> Result<(), Box<dyn std::error::Error>> {
 fn scan_usb_into(mgr: &mut Manager) {
     for dev in scan_usb_devices() {
         mgr.spawn_usb(dev);
+    }
+}
+
+async fn handle_finished(mgr: &mut Manager, ble: &Option<BleScanner>, done: SessionDone) {
+    if let Some(stale) = mgr.release_finished(done) {
+        if let Some(sc) = ble {
+            sc.remove_stale_device(&stale).await;
+            tracing::info!("cleared stale unbonded BLE cache entry {stale}");
+        }
     }
 }
 
