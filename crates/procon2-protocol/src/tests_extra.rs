@@ -1,7 +1,8 @@
 use crate::{
-    ble_init_packets, parse_ble_report, BatterySmoother, ButtonName, Buttons,
-    ControllerCalibration, FrameTimestamp, GyroDriftTracker, ImuSample, RemapAction, RemapProfile,
-    RemapState, FRAME_PERIOD_US, REPORT_ID_BLE_PROCON2, REPORT_ID_STANDARD,
+    ble_init_packets, parse_ble_report, parse_spi_stick_cal, parse_spi_user_stick_cal,
+    BatterySmoother, ButtonName, Buttons, ControllerCalibration, FrameTimestamp, GyroDriftTracker,
+    ImuSample, RawStick, RemapAction, RemapProfile, RemapState, FRAME_PERIOD_US,
+    NS2_USER_CAL_MAGIC, REPORT_ID_BLE_PROCON2, REPORT_ID_STANDARD,
 };
 
 #[cfg(test)]
@@ -142,4 +143,44 @@ fn parse_ble_report_supports_0x0e_and_shifted() {
     assert!(parsed_shifted.buttons.contains(Buttons::B));
 
     assert!(parse_ble_report(&[0xaa; 20]).is_none());
+}
+
+fn pack_stick_pair(x: u16, y: u16) -> [u8; 3] {
+    [
+        (x & 0xff) as u8,
+        (((x >> 8) & 0x0f) | ((y & 0x0f) << 4)) as u8,
+        ((y >> 4) & 0xff) as u8,
+    ]
+}
+
+#[test]
+fn ble_shifted_63b_counter_0x05_0x09_0x0e_not_misaligned() {
+    for ctr in [0x05u8, 0x09, 0x0e] {
+        let mut frame = [0u8; 63];
+        frame[0] = ctr;
+        frame[5..8].copy_from_slice(&pack_stick_pair(2048, 2048));
+        frame[47..49].copy_from_slice(&4096i16.to_le_bytes());
+        let rep = parse_ble_report(&frame).unwrap();
+        assert_eq!(rep.counter, ctr);
+        assert_eq!(rep.buttons, Buttons::empty());
+        assert_eq!(rep.left_stick, RawStick { x: 2048, y: 2048 });
+        assert_eq!(rep.imu.unwrap().accel[0], 4096);
+    }
+}
+
+#[test]
+fn spi_switch2_left_and_user_magic_stick_cal() {
+    let mut raw = [0u8; 9];
+    raw[0..3].copy_from_slice(&pack_stick_pair(2048, 2040));
+    raw[3..6].copy_from_slice(&pack_stick_pair(1650, 1600));
+    raw[6..9].copy_from_slice(&pack_stick_pair(1620, 1590));
+    let left = parse_spi_stick_cal(&raw, true).unwrap();
+    assert_eq!((left.x.min, left.x.center, left.x.max), (428, 2048, 3698));
+
+    let mut user = [0u8; 11];
+    assert_eq!(parse_spi_user_stick_cal(&user, true), None);
+    user[0..2].copy_from_slice(&NS2_USER_CAL_MAGIC);
+    user[2..11].copy_from_slice(&raw);
+    let parsed = parse_spi_user_stick_cal(&user, true).unwrap();
+    assert_eq!(parsed.x.center, 2048);
 }

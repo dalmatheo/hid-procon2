@@ -1,7 +1,9 @@
 pub const SPI_ADDR_GYRO_BIAS: u32 = 0x13040;
 pub const SPI_ADDR_LEFT_STICK: u32 = 0x130a8;
 pub const SPI_ADDR_RIGHT_STICK: u32 = 0x130e8;
-pub const SPI_ADDR_USER_STICK: u32 = 0x1fc040;
+pub const SPI_ADDR_USER_LEFT_STICK: u32 = 0x1fc040;
+pub const SPI_ADDR_USER_RIGHT_STICK: u32 = 0x1fc080;
+pub const SPI_ADDR_USER_STICK: u32 = SPI_ADDR_USER_LEFT_STICK;
 
 pub const FEATURE_MASK_FULL: u8 = 0x27;
 

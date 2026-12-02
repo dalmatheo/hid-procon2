@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 pub const STICK_RAW_MAX: u16 = 4095;
 pub const DEFAULT_DEADZONE: f32 = 0.04;
+pub const NS2_USER_CAL_MAGIC: [u8; 2] = [0xb2, 0xa1];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RawStick {
@@ -100,6 +101,13 @@ pub fn unpack_stick(bytes: [u8; 3]) -> RawStick {
     RawStick { x, y }
 }
 
+pub fn parse_spi_user_stick_cal(data: &[u8], is_left: bool) -> Option<StickCalibration> {
+    if data.len() < 11 || data[0..2] != NS2_USER_CAL_MAGIC {
+        return None;
+    }
+    parse_spi_stick_cal(&data[2..11], is_left)
+}
+
 pub fn parse_spi_stick_cal(data: &[u8], is_left: bool) -> Option<StickCalibration> {
     if data.len() < 9 {
         return None;
@@ -107,17 +115,29 @@ pub fn parse_spi_stick_cal(data: &[u8], is_left: bool) -> Option<StickCalibratio
     let a = unpack_stick([data[0], data[1], data[2]]);
     let b = unpack_stick([data[3], data[4], data[5]]);
     let c = unpack_stick([data[6], data[7], data[8]]);
-    let (center, max_d, min_d) = if is_left { (b, a, c) } else { (a, b, c) };
-    let cal = build_stick_cal(center, max_d, min_d);
-    if cal.is_valid() {
-        return Some(cal);
+    let sw2 = build_stick_cal(a, b, c);
+    let sw1_left = build_stick_cal(b, a, c);
+    match (sw2.is_valid(), is_left && sw1_left.is_valid()) {
+        (true, true) => {
+            if center_dist(sw1_left) < center_dist(sw2) {
+                Some(sw1_left)
+            } else {
+                Some(sw2)
+            }
+        }
+        (true, false) => Some(sw2),
+        (false, true) => Some(sw1_left),
+        (false, false) => {
+            let direct = build_direct_cal(a, b, c);
+            direct.is_valid().then_some(direct)
+        }
     }
-    let alt = build_stick_cal(a, b, c);
-    if alt.is_valid() {
-        return Some(alt);
-    }
-    let direct = build_direct_cal(a, b, c);
-    direct.is_valid().then_some(direct)
+}
+
+fn center_dist(cal: StickCalibration) -> u32 {
+    let dx = cal.x.center.abs_diff(2048);
+    let dy = cal.y.center.abs_diff(2048);
+    u32::from(dx) + u32::from(dy)
 }
 
 fn build_stick_cal(center: RawStick, max_delta: RawStick, min_delta: RawStick) -> StickCalibration {

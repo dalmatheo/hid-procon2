@@ -44,6 +44,9 @@ pub fn parse_ble_report(data: &[u8]) -> Option<InputReport> {
     if data.len() < 11 {
         return None;
     }
+    if data.len() == 63 {
+        return Some(parse_shifted_ble(data));
+    }
     if data.len() >= 12
         && matches!(
             data[0],
@@ -51,9 +54,6 @@ pub fn parse_ble_report(data: &[u8]) -> Option<InputReport> {
         )
     {
         return Some(parse_with_id(data[0], data));
-    }
-    if data.len() == 63 {
-        return Some(parse_shifted_ble(data));
     }
     None
 }
@@ -81,9 +81,14 @@ fn parse_shifted_ble(data: &[u8]) -> InputReport {
     let left_stick = unpack_stick([data[5], data[6], data[7]]);
     let right_stick = unpack_stick([data[8], data[9], data[10]]);
     let imu = data
-        .get(48..60)
+        .get(47..59)
         .and_then(parse_imu_block)
-        .filter(|sample| !sample.is_zero());
+        .filter(|sample| !sample.is_zero())
+        .or_else(|| {
+            data.get(0x15..0x21)
+                .and_then(parse_imu_block)
+                .filter(|sample| !sample.is_zero())
+        });
     let battery_mv = extract_battery(data, 31);
     InputReport {
         report_id: REPORT_ID_STANDARD,
