@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use procon2_protocol::{
     build_usb_rumble_report, build_usb_stop_report, parse_spi_gyro_bias, parse_spi_response,
-    parse_spi_stick_cal, parse_usb_report, set_player_leds, spi_read_command, usb_init_packets,
-    ControllerCalibration, InputReport, RumblePair, Transport, SPI_ADDR_GYRO_BIAS,
-    SPI_ADDR_LEFT_STICK, SPI_ADDR_RIGHT_STICK, SPI_ADDR_USER_STICK,
+    parse_spi_stick_cal, parse_spi_user_stick_cal, parse_usb_report, set_player_leds,
+    spi_read_command, usb_init_packets, ControllerCalibration, InputReport, RumblePair, Transport,
+    SPI_ADDR_GYRO_BIAS, SPI_ADDR_LEFT_STICK, SPI_ADDR_RIGHT_STICK, SPI_ADDR_USER_LEFT_STICK,
+    SPI_ADDR_USER_RIGHT_STICK,
 };
 use tokio::io::unix::AsyncFd;
 
@@ -21,7 +22,8 @@ const BULK_TIMEOUT_MS: u32 = 150;
 
 #[derive(Debug, Clone, Default)]
 pub struct UsbSpiSnapshot {
-    pub user_stick: Option<Vec<u8>>,
+    pub user_left: Option<Vec<u8>>,
+    pub user_right: Option<Vec<u8>>,
     pub factory_left: Option<Vec<u8>>,
     pub factory_right: Option<Vec<u8>>,
     pub gyro_bias: Option<Vec<u8>>,
@@ -30,15 +32,14 @@ pub struct UsbSpiSnapshot {
 impl UsbSpiSnapshot {
     pub fn to_calibration(&self) -> ControllerCalibration {
         let mut cal = ControllerCalibration::default();
-        let user = self.user_stick.as_deref();
         cal.left_stick = resolve_stick(
-            user.and_then(|d| d.get(0..9)),
+            self.user_left.as_deref(),
             self.factory_left.as_deref(),
             true,
         )
         .unwrap_or(cal.left_stick);
         cal.right_stick = resolve_stick(
-            user.and_then(|d| d.get(9..18)),
+            self.user_right.as_deref(),
             self.factory_right.as_deref(),
             false,
         )
@@ -55,7 +56,7 @@ fn resolve_stick(
     factory: Option<&[u8]>,
     is_left: bool,
 ) -> Option<procon2_protocol::StickCalibration> {
-    user.and_then(|d| parse_spi_stick_cal(d, is_left))
+    user.and_then(|d| parse_spi_user_stick_cal(d, is_left))
         .or_else(|| factory.and_then(|d| parse_spi_stick_cal(d, is_left)))
 }
 
@@ -177,7 +178,8 @@ async fn open_and_snapshot(
         UsbfsInterface::open_and_claim(&device.usb_dev_path, USB_VENDOR_IFACE, ep_out, ep_in)?;
     run_usb_init(&usbfs).await;
     let snapshot = UsbSpiSnapshot {
-        user_stick: spi_read_usb(&usbfs, SPI_ADDR_USER_STICK, 18),
+        user_left: spi_read_usb(&usbfs, SPI_ADDR_USER_LEFT_STICK, 11),
+        user_right: spi_read_usb(&usbfs, SPI_ADDR_USER_RIGHT_STICK, 11),
         factory_left: spi_read_usb(&usbfs, SPI_ADDR_LEFT_STICK, 9),
         factory_right: spi_read_usb(&usbfs, SPI_ADDR_RIGHT_STICK, 9),
         gyro_bias: spi_read_usb(&usbfs, SPI_ADDR_GYRO_BIAS, 12),

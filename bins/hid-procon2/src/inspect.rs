@@ -28,7 +28,8 @@ async fn inspect_usb(
     frames: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (mut ctrl, snap) = UsbController::open_with_snapshot(dev).await?;
-    println!("SPI user_stick:    {}", fmt_opt_hex(&snap.user_stick));
+    println!("SPI user_left:     {}", fmt_opt_hex(&snap.user_left));
+    println!("SPI user_right:    {}", fmt_opt_hex(&snap.user_right));
     println!("SPI factory_left:  {}", fmt_opt_hex(&snap.factory_left));
     println!("SPI factory_right: {}", fmt_opt_hex(&snap.factory_right));
     println!("SPI gyro_bias:     {}", fmt_opt_hex(&snap.gyro_bias));

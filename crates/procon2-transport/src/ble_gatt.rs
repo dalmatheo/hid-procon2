@@ -8,7 +8,8 @@ use zbus::zvariant::{ObjectPath, OwnedFd, OwnedValue, Value};
 use zbus::{Connection, Proxy};
 
 use crate::ble_dbus::{
-    BLUEZ_SERVICE, IFACE_ADAPTER, IFACE_CHAR, IFACE_DEVICE, IFACE_OBJ_MGR, IFACE_PROPS,
+    find_adapter_info, get_managed_objects, BLUEZ_SERVICE, IFACE_ADAPTER, IFACE_BEARER_LE,
+    IFACE_CHAR, IFACE_DEVICE, IFACE_OBJ_MGR, IFACE_PROPS,
 };
 use crate::TransportError;
 
@@ -36,20 +37,36 @@ pub fn is_already_connected_err(msg: &str) -> bool {
 }
 
 pub fn is_not_connected_err(msg: &str) -> bool {
-    let lower = msg.to_ascii_lowercase();
-    lower.contains("not connected")
-        || lower.contains("no matching connection")
-        || lower.contains("unknownobject")
+    let l = msg.to_ascii_lowercase();
+    l.contains("not connected")
+        || l.contains("no matching connection")
+        || l.contains("unknownobject")
 }
 
 pub fn is_already_notifying_err(msg: &str) -> bool {
-    let lower = msg.to_ascii_lowercase();
-    lower.contains("already notifying") || lower.contains("in progress")
+    let l = msg.to_ascii_lowercase();
+    l.contains("already notifying") || l.contains("in progress")
 }
 
 pub async fn connect_device(conn: &Connection, path: &str) -> Result<(), TransportError> {
-    let res = with_timeout(CONNECT_TIMEOUT, "Device1.Connect", async {
-        let proxy = Proxy::new(conn, BLUEZ_SERVICE, path, IFACE_DEVICE).await?;
+    let le_res = call_connect(conn, path, IFACE_BEARER_LE, "Bearer.LE1.Connect").await;
+    match le_res {
+        Ok(()) => Ok(()),
+        Err(TransportError::Dbus(err)) if is_missing_iface_err(&err.to_string()) => {
+            call_connect(conn, path, IFACE_DEVICE, "Device1.Connect").await
+        }
+        Err(other) => Err(other),
+    }
+}
+
+async fn call_connect(
+    conn: &Connection,
+    path: &str,
+    iface: &str,
+    op: &'static str,
+) -> Result<(), TransportError> {
+    let res = with_timeout(CONNECT_TIMEOUT, op, async {
+        let proxy = Proxy::new(conn, BLUEZ_SERVICE, path, iface).await?;
         proxy.call::<_, _, ()>("Connect", &()).await?;
         Ok(())
     })
@@ -58,6 +75,27 @@ pub async fn connect_device(conn: &Connection, path: &str) -> Result<(), Transpo
         Err(TransportError::Dbus(err)) if is_already_connected_err(&err.to_string()) => Ok(()),
         other => other,
     }
+}
+
+fn is_missing_iface_err(msg: &str) -> bool {
+    let l = msg.to_ascii_lowercase();
+    l.contains("unknowninterface") || l.contains("unknownmethod") || l.contains("unknownobject")
+}
+
+pub async fn pause_discovery_if_active(conn: &Connection) {
+    let Ok(objects) = get_managed_objects(conn).await else {
+        return;
+    };
+    let Some(info) = find_adapter_info(&objects).filter(|i| i.discovering) else {
+        return;
+    };
+    let _ = with_timeout(DBUS_OP_TIMEOUT, "Adapter1.StopDiscovery", async {
+        let proxy = Proxy::new(conn, BLUEZ_SERVICE, info.path, IFACE_ADAPTER).await?;
+        proxy.call::<_, _, ()>("StopDiscovery", &()).await?;
+        Ok(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
 }
 
 pub async fn disconnect_device(conn: &Connection, path: &str) -> Result<(), TransportError> {

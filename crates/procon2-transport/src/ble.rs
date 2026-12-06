@@ -3,23 +3,23 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use procon2_protocol::{
     build_ble_rumble_report, build_ble_stop_report, parse_ble_report, ControllerCalibration,
-    InputReport, RumblePair, BLE_CMD_NOTIFY_UUID, BLE_CMD_WRITE_UUID,
+    InputReport, RumblePair,
 };
 use zbus::proxy::SignalStream;
 use zbus::Connection;
 
 use crate::ble_dbus::{
     find_adapter_info, find_candidates, get_managed_objects, needs_friendly_alias,
-    select_input_characteristic, select_rumble_characteristic, start_le_discovery,
-    subscribe_interfaces_added, BleCandidate, GattCharInfo, BLE_FRIENDLY_ALIAS,
+    start_le_discovery, subscribe_interfaces_added, BleCandidate, GattCharInfo, BLE_FRIENDLY_ALIAS,
 };
 use crate::ble_gatt::{
-    connect_device, device_is_connected, disconnect_device, remove_device, set_device_alias,
-    stop_notify, write_char_command,
+    connect_device, device_is_connected, pause_discovery_if_active, remove_device,
+    set_device_alias, write_char_command,
 };
-use crate::ble_notify::{read_notify_raw, wait_disconnected, NotifyStream};
-use crate::ble_spi::{
-    ensure_connected, find_char_path, setup_streams_and_init, wait_for_characteristics,
+use crate::ble_l2cap::L2capAttClient;
+use crate::ble_setup::{
+    connect_dbus_session, disconnect_dbus_session, next_dbus_frame, wait_for_characteristics,
+    DbusSession,
 };
 use crate::TransportError;
 
@@ -99,17 +99,14 @@ impl BleScanner {
     }
 }
 
+enum BleBackend {
+    L2cap(L2capAttClient),
+    Dbus(DbusSession),
+}
+
 pub struct BleController {
-    conn: Connection,
-    device_path: String,
-    input_char: String,
-    cmd_notify: Option<String>,
-    rumble_char: Option<String>,
-    notify: Option<NotifyStream>,
-    dev_props: Option<Box<SignalStream<'static>>>,
-    removed: Option<Box<SignalStream<'static>>>,
+    backend: BleBackend,
     rumble_counter: u8,
-    buf: [u8; 128],
 }
 
 impl BleController {
@@ -118,104 +115,102 @@ impl BleController {
         candidate: &BleCandidate,
         player: u8,
     ) -> Result<(Self, ControllerCalibration), TransportError> {
-        let res = match tokio::time::timeout(
-            BLE_CONNECT_TOTAL_TIMEOUT,
-            connect_inner(&conn, candidate, player),
-        )
-        .await
-        {
-            Ok(inner) => inner,
-            Err(_) => Err(TransportError::Timeout("BLE connect")),
-        };
-        if res.is_err() {
-            let _ = disconnect_device(&conn, &candidate.path).await;
+        if needs_friendly_alias(&candidate.address, candidate.alias.as_deref()) {
+            let _ = set_device_alias(&conn, &candidate.path, BLE_FRIENDLY_ALIAS).await;
         }
-        res
+        pause_discovery_if_active(&conn).await;
+        if candidate.connected {
+            let (s, cal) = connect_dbus_session(&conn, candidate, player).await?;
+            return Ok((
+                Self {
+                    backend: BleBackend::Dbus(s),
+                    rumble_counter: 0,
+                },
+                cal,
+            ));
+        }
+        connect_l2cap(candidate, player).await
     }
 
     pub async fn next_raw_frame(&mut self) -> Result<Vec<u8>, TransportError> {
-        let Some(notify) = self.notify.as_mut() else {
-            return Err(TransportError::Disconnected);
-        };
-        let buf = &mut self.buf;
-        let props = &mut self.dev_props;
-        let removed = &mut self.removed;
-        let path = self.device_path.as_str();
-        tokio::select! {
-            frame = read_notify_raw(notify, buf) => frame,
-            _ = wait_disconnected(props, removed, path) => Err(TransportError::Disconnected),
+        match &mut self.backend {
+            BleBackend::L2cap(client) => client.next_raw_frame().await,
+            BleBackend::Dbus(s) => next_dbus_frame(s).await,
         }
     }
 
     pub async fn next_report(&mut self) -> Result<InputReport, TransportError> {
-        loop {
-            let bytes = self.next_raw_frame().await?;
-            if let Some(report) = parse_ble_report(&bytes) {
-                return Ok(report);
-            }
+        match &mut self.backend {
+            BleBackend::L2cap(client) => client.next_report().await,
+            BleBackend::Dbus(s) => loop {
+                let bytes = next_dbus_frame(s).await?;
+                if let Some(report) = parse_ble_report(&bytes) {
+                    return Ok(report);
+                }
+            },
         }
     }
 
     pub async fn send_rumble(&mut self, pair: RumblePair) -> Result<(), TransportError> {
-        let Some(path) = self.rumble_char.as_deref() else {
-            return Ok(());
-        };
         let pkt = build_ble_rumble_report(pair, self.rumble_counter);
         self.rumble_counter = self.rumble_counter.wrapping_add(1) & 0x0f;
-        write_char_command(&self.conn, path, &pkt).await
+        self.write_rumble(&pkt).await
     }
 
     pub async fn stop_rumble(&mut self) -> Result<(), TransportError> {
-        let Some(path) = self.rumble_char.as_deref() else {
-            return Ok(());
-        };
-        write_char_command(&self.conn, path, &build_ble_stop_report()).await
+        let pkt = build_ble_stop_report();
+        self.write_rumble(&pkt).await
+    }
+
+    async fn write_rumble(&self, pkt: &[u8]) -> Result<(), TransportError> {
+        match &self.backend {
+            BleBackend::L2cap(client) => client.send_rumble_raw(pkt),
+            BleBackend::Dbus(s) => match s.rumble_char.as_deref() {
+                Some(path) => write_char_command(&s.conn, path, pkt).await,
+                None => Ok(()),
+            },
+        }
     }
 
     pub async fn disconnect(mut self) {
         let _ = self.stop_rumble().await;
-        self.notify = None;
-        self.dev_props = None;
-        self.removed = None;
-        stop_notify(&self.conn, &self.input_char).await;
-        if let Some(path) = self.cmd_notify.as_deref() {
-            stop_notify(&self.conn, path).await;
+        match self.backend {
+            BleBackend::L2cap(client) => client.disconnect().await,
+            BleBackend::Dbus(s) => disconnect_dbus_session(s).await,
         }
-        let _ = disconnect_device(&self.conn, &self.device_path).await;
     }
 }
 
-async fn connect_inner(
-    conn: &Connection,
+async fn connect_l2cap(
     candidate: &BleCandidate,
     player: u8,
 ) -> Result<(BleController, ControllerCalibration), TransportError> {
-    ensure_connected(conn, candidate).await?;
-    let chars = wait_for_characteristics(conn, &candidate.path).await?;
-    let input_char = select_input_characteristic(&chars)
-        .ok_or_else(|| TransportError::NotFound("BLE input notify characteristic".into()))?;
-    let cmd_notify = find_char_path(&chars, BLE_CMD_NOTIFY_UUID);
-    let cmd_write = find_char_path(&chars, BLE_CMD_WRITE_UUID);
-    let (streams, cal) = setup_streams_and_init(
-        conn,
-        &candidate.path,
-        &input_char,
-        cmd_write.as_deref(),
-        cmd_notify.as_deref(),
-        player,
+    let adapter = crate::ble_hci::adapter_name_from_path(&candidate.path);
+    let res = tokio::time::timeout(
+        BLE_CONNECT_TOTAL_TIMEOUT,
+        L2capAttClient::connect(
+            &candidate.address,
+            adapter,
+            candidate.address_type_random,
+            player,
+        ),
     )
-    .await?;
-    let ctrl = BleController {
-        conn: conn.clone(),
-        device_path: candidate.path.clone(),
-        input_char,
-        cmd_notify,
-        rumble_char: select_rumble_characteristic(&chars),
-        notify: Some(streams.notify),
-        dev_props: streams.dev_props,
-        removed: streams.removed,
-        rumble_counter: 0,
-        buf: [0u8; 128],
-    };
-    Ok((ctrl, cal))
+    .await;
+    match res {
+        Ok(Ok((client, cal))) => {
+            tracing::info!("BLE connected via L2CAP ATT for {}", candidate.address);
+            Ok((
+                BleController {
+                    backend: BleBackend::L2cap(client),
+                    rumble_counter: 0,
+                },
+                cal,
+            ))
+        }
+        Ok(Err(err)) => {
+            tracing::warn!("L2CAP ATT connect failed for {}: {err}", candidate.address);
+            Err(err)
+        }
+        Err(_) => Err(TransportError::Timeout("L2CAP ATT connect")),
+    }
 }

@@ -161,3 +161,21 @@ fn set_nonblocking(fd: libc::c_int) -> io::Result<()> {
     }
     Ok(())
 }
+
+pub fn log_gatt_chars(stage: &str, chars: &[crate::ble_dbus::GattCharInfo], resolved: bool) {
+    let summary: Vec<String> = chars
+        .iter()
+        .map(|c| format!("{} {:?}", c.uuid, c.flags))
+        .collect();
+    if resolved && !chars.is_empty() {
+        tracing::info!(
+            "GATT {stage}: {} chars (resolved={resolved}): {summary:?}",
+            chars.len()
+        );
+    } else {
+        tracing::warn!(
+            "GATT {stage}: {} chars (resolved={resolved}): {summary:?}",
+            chars.len()
+        );
+    }
+}

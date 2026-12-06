@@ -16,6 +16,7 @@ use zbus::{Connection, Proxy};
 
 pub const BLUEZ_SERVICE: &str = "org.bluez";
 pub const IFACE_ADAPTER: &str = "org.bluez.Adapter1";
+pub const IFACE_BEARER_LE: &str = "org.bluez.Bearer.LE1";
 pub const IFACE_DEVICE: &str = "org.bluez.Device1";
 pub const IFACE_CHAR: &str = "org.bluez.GattCharacteristic1";
 pub const IFACE_OBJ_MGR: &str = "org.freedesktop.DBus.ObjectManager";
@@ -35,6 +36,7 @@ pub struct AdapterInfo {
 pub struct BleCandidate {
     pub path: String,
     pub address: String,
+    pub address_type_random: bool,
     pub name: Option<String>,
     pub alias: Option<String>,
     pub connected: bool,
@@ -162,6 +164,8 @@ pub fn find_candidates(objects: &ManagedMap) -> Vec<BleCandidate> {
             Some(BleCandidate {
                 path: path.as_str().to_string(),
                 address,
+                address_type_random: extract_string(props, "AddressType").as_deref()
+                    == Some("random"),
                 name: extract_string(props, "Name"),
                 alias: extract_string(props, "Alias"),
                 connected: extract_bool(props, "Connected").unwrap_or(false),

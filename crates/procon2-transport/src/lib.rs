@@ -1,7 +1,12 @@
 pub mod ble;
+pub mod ble_att;
 pub mod ble_dbus;
 pub mod ble_gatt;
+pub mod ble_hci;
+pub mod ble_l2cap;
+pub mod ble_l2cap_cal;
 pub mod ble_notify;
+pub mod ble_setup;
 pub mod ble_spi;
 pub mod hotplug;
 pub mod sysfs;

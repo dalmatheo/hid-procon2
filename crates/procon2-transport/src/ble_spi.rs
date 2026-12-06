@@ -3,36 +3,20 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use procon2_protocol::{
-    ble_init_packets, parse_spi_gyro_bias, parse_spi_response, parse_spi_stick_cal,
-    set_player_leds, spi_read_command, ControllerCalibration, StickCalibration, Transport,
-    BLE_CMD_WRITE_UUID, SPI_ADDR_GYRO_BIAS, SPI_ADDR_LEFT_STICK, SPI_ADDR_RIGHT_STICK,
-    SPI_ADDR_USER_STICK,
+    parse_spi_gyro_bias, parse_spi_response, parse_spi_stick_cal, parse_spi_user_stick_cal,
+    spi_read_command, ControllerCalibration, StickCalibration, Transport, SPI_ADDR_GYRO_BIAS,
+    SPI_ADDR_LEFT_STICK, SPI_ADDR_RIGHT_STICK, SPI_ADDR_USER_LEFT_STICK, SPI_ADDR_USER_RIGHT_STICK,
 };
 use zbus::proxy::SignalStream;
 use zbus::zvariant::OwnedValue;
 use zbus::Connection;
 
-use crate::ble_dbus::{
-    get_managed_objects, list_characteristics, needs_friendly_alias, select_input_characteristic,
-    subscribe_device_props, subscribe_interfaces_removed, BleCandidate, GattCharInfo,
-    BLE_FRIENDLY_ALIAS, IFACE_CHAR,
-};
-use crate::ble_gatt::{
-    connect_device, device_is_connected, device_services_resolved, set_device_alias,
-    write_char_command,
-};
-use crate::ble_notify::{open_cmd_notify_stream, open_notify_stream, NotifyStream};
+use crate::ble_dbus::IFACE_CHAR;
+use crate::ble_gatt::write_char_command;
 
 const BLE_SPI_TIMEOUT: Duration = Duration::from_millis(150);
 const BLE_ACK_TIMEOUT: Duration = Duration::from_millis(80);
 const BLE_CMD_DELAY: Duration = Duration::from_millis(25);
-const GATT_SETTLE_DELAY: Duration = Duration::from_millis(50);
-
-pub struct BleStreams {
-    pub notify: NotifyStream,
-    pub dev_props: Option<Box<zbus::proxy::SignalStream<'static>>>,
-    pub removed: Option<Box<zbus::proxy::SignalStream<'static>>>,
-}
 
 pub async fn send_ble_command_ack(
     conn: &Connection,
@@ -40,14 +24,56 @@ pub async fn send_ble_command_ack(
     stream: Option<&mut SignalStream<'static>>,
     pkt: &[u8],
 ) {
-    if write_char_command(conn, cmd_write, pkt).await.is_err() {
+    let cmd_id = pkt.first().copied().unwrap_or(0);
+    if let Err(err) = write_char_command(conn, cmd_write, pkt).await {
+        tracing::warn!("ble cmd 0x{cmd_id:02x} write failed: {err}");
         return;
     }
     let Some(rx) = stream else {
         tokio::time::sleep(BLE_CMD_DELAY).await;
         return;
     };
-    let _ = tokio::time::timeout(BLE_ACK_TIMEOUT, next_char_value(rx)).await;
+    match tokio::time::timeout(BLE_ACK_TIMEOUT, next_char_value(rx)).await {
+        Ok(Some(ack)) => tracing::debug!("ble cmd 0x{cmd_id:02x} ack ({}B)", ack.len()),
+        _ => tracing::debug!("ble cmd 0x{cmd_id:02x} ack timeout"),
+    }
+}
+
+#[derive(Default)]
+pub struct InputRateTracker {
+    start: Option<std::time::Instant>,
+    count: u16,
+    logged: u8,
+}
+
+impl InputRateTracker {
+    pub fn record_frame(&mut self, payload: &[u8]) {
+        if self.logged < 3 {
+            self.logged += 1;
+            let end = payload.len().min(16);
+            tracing::info!(
+                "BLE L2CAP input frame #{} ({}B): {:02x?}",
+                self.logged,
+                payload.len(),
+                &payload[..end]
+            );
+        }
+        if self.count == 60 {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let start = *self.start.get_or_insert(now);
+        self.count += 1;
+        if self.count == 60 {
+            let elapsed = now.duration_since(start);
+            let hz = 60.0 / elapsed.as_secs_f32().max(0.001);
+            tracing::info!(
+                "BLE L2CAP input rate: {:.0} Hz (60 frames in {} ms)",
+                hz,
+                elapsed.as_millis()
+            );
+        }
+    }
 }
 
 pub async fn read_ble_calibration_on_stream(
@@ -56,15 +82,12 @@ pub async fn read_ble_calibration_on_stream(
     stream: &mut SignalStream<'static>,
 ) -> ControllerCalibration {
     let mut cal = ControllerCalibration::default();
-    let user = spi_read_ble(conn, cmd_write, stream, SPI_ADDR_USER_STICK, 18).await;
-    let left_user = user
-        .as_deref()
-        .and_then(|d| d.get(0..9))
-        .and_then(|d| parse_spi_stick_cal(d, true));
-    let right_user = user
-        .as_deref()
-        .and_then(|d| d.get(9..18))
-        .and_then(|d| parse_spi_stick_cal(d, false));
+    let left_user = spi_read_ble(conn, cmd_write, stream, SPI_ADDR_USER_LEFT_STICK, 11)
+        .await
+        .and_then(|d| parse_spi_user_stick_cal(&d, true));
+    let right_user = spi_read_ble(conn, cmd_write, stream, SPI_ADDR_USER_RIGHT_STICK, 11)
+        .await
+        .and_then(|d| parse_spi_user_stick_cal(&d, false));
     cal.left_stick = resolve_ble_stick(
         conn,
         cmd_write,
@@ -148,95 +171,57 @@ async fn next_char_value(stream: &mut SignalStream<'static>) -> Option<Vec<u8>> 
     None
 }
 
-pub async fn ensure_connected(
-    conn: &Connection,
-    cand: &BleCandidate,
-) -> Result<(), crate::TransportError> {
-    if needs_friendly_alias(&cand.address, cand.alias.as_deref()) {
-        let _ = set_device_alias(conn, &cand.path, BLE_FRIENDLY_ALIAS).await;
+pub fn check_so_error(fd: libc::c_int) -> Result<(), crate::TransportError> {
+    let mut so_err: libc::c_int = 0;
+    let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    let ptr = (&mut so_err as *mut libc::c_int).cast();
+    // SAFETY: Checking SO_ERROR on owned L2CAP socket fd.
+    let rc = unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_ERROR, ptr, &mut len) };
+    if rc < 0 {
+        return Err(crate::TransportError::Io(std::io::Error::last_os_error()));
     }
-    if !device_is_connected(conn, &cand.path).await {
-        connect_device(conn, &cand.path).await?;
+    if so_err != 0 {
+        return Err(crate::TransportError::Io(
+            std::io::Error::from_raw_os_error(so_err),
+        ));
     }
     Ok(())
 }
 
-pub async fn setup_streams_and_init(
-    conn: &Connection,
-    device_path: &str,
-    input_char: &str,
-    cmd_write: Option<&str>,
-    cmd_notify: Option<&str>,
-    player: u8,
-) -> Result<(BleStreams, ControllerCalibration), crate::TransportError> {
-    let mut cmd_stream = match cmd_notify {
-        Some(p) => open_cmd_notify_stream(conn, p).await.ok(),
-        None => None,
-    };
-    let notify = open_notify_stream(conn, input_char).await?;
-    tokio::time::sleep(GATT_SETTLE_DELAY).await;
-    let cal = init_and_calibrate(conn, cmd_write, cmd_stream.as_mut(), player).await;
-    drop(cmd_stream);
-    let dev_props = subscribe_device_props(conn, device_path)
-        .await
-        .ok()
-        .map(Box::new);
-    let removed = subscribe_interfaces_removed(conn).await.ok().map(Box::new);
-    Ok((
-        BleStreams {
-            notify,
-            dev_props,
-            removed,
-        },
-        cal,
-    ))
-}
-
-pub fn find_char_path(chars: &[GattCharInfo], uuid: &str) -> Option<String> {
-    chars
-        .iter()
-        .find(|c| c.uuid.eq_ignore_ascii_case(uuid))
-        .map(|c| c.path.clone())
-}
-
-async fn init_and_calibrate(
-    conn: &Connection,
-    cmd_write: Option<&str>,
-    mut cmd_stream: Option<&mut SignalStream<'static>>,
-    player: u8,
-) -> ControllerCalibration {
-    let Some(write_path) = cmd_write else {
-        return ControllerCalibration::default();
-    };
-    for pkt in ble_init_packets(player) {
-        send_ble_command_ack(conn, write_path, cmd_stream.as_deref_mut(), &pkt).await;
-    }
-    let cal = match cmd_stream.as_deref_mut() {
-        Some(stream) => read_ble_calibration_on_stream(conn, write_path, stream).await,
-        None => ControllerCalibration::default(),
-    };
-    let led = set_player_leds(Transport::Ble, player);
-    send_ble_command_ack(conn, write_path, cmd_stream, &led).await;
-    cal
-}
-
-pub async fn wait_for_characteristics(
-    conn: &Connection,
-    device_path: &str,
-) -> Result<Vec<GattCharInfo>, crate::TransportError> {
-    let mut last_with_input = None;
-    for _ in 0..40 {
-        let objects = get_managed_objects(conn).await?;
-        let chars = list_characteristics(&objects, device_path);
-        if select_input_characteristic(&chars).is_some() {
-            if find_char_path(&chars, BLE_CMD_WRITE_UUID).is_some()
-                || device_services_resolved(conn, device_path).await
-            {
-                return Ok(chars);
-            }
-            last_with_input = Some(chars);
+pub fn map_sock_err(err: std::io::Error) -> crate::TransportError {
+    match err.raw_os_error() {
+        Some(libc::ENOTCONN | libc::ECONNRESET | libc::ENODEV | libc::EPIPE | libc::ESHUTDOWN) => {
+            crate::TransportError::Disconnected
         }
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        _ => crate::TransportError::Io(err),
     }
-    last_with_input.ok_or_else(|| crate::TransportError::NotFound("GATT services".into()))
+}
+
+pub fn start_connect(
+    fd: libc::c_int,
+    dst: &crate::ble_l2cap::SockAddrL2,
+) -> Result<(), crate::TransportError> {
+    let len = std::mem::size_of::<crate::ble_l2cap::SockAddrL2>() as libc::socklen_t;
+    let ptr = (dst as *const crate::ble_l2cap::SockAddrL2).cast();
+    // SAFETY: Valid socket fd and initialized SockAddrL2 destination.
+    let rc = unsafe { libc::connect(fd, ptr, len) };
+    if rc == 0 {
+        return Ok(());
+    }
+    let err = std::io::Error::last_os_error();
+    if err.raw_os_error() == Some(libc::EINPROGRESS) {
+        return Ok(());
+    }
+    Err(crate::TransportError::Io(err))
+}
+
+pub async fn wait_connected(
+    fd: &tokio::io::unix::AsyncFd<std::os::fd::OwnedFd>,
+) -> Result<(), crate::TransportError> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let _guard = fd.writable().await?;
+        check_so_error(std::os::fd::AsRawFd::as_raw_fd(fd))
+    })
+    .await
+    .map_err(|_| crate::TransportError::Timeout("L2CAP connect"))?
 }
