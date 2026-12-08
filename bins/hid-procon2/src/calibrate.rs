@@ -103,11 +103,26 @@ async fn capture_range(
     Ok(pair)
 }
 
+fn print_stick_summary(label: &str, stick: StickCalibration) {
+    println!(
+        "{label}: x={}..{}..{} y={}..{}..{} (dz={:.2})",
+        stick.x.min,
+        stick.x.center,
+        stick.x.max,
+        stick.y.min,
+        stick.y.center,
+        stick.y.max,
+        stick.deadzone
+    );
+}
+
 fn persist_cal(
     path: &Path,
     key: String,
     cal: ControllerCalibration,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    print_stick_summary("Calibrated L", cal.left_stick);
+    print_stick_summary("Calibrated R", cal.right_stick);
     let mut store = load_calibration_store(path).unwrap_or_default();
     store.set(key, cal);
     save_calibration_store(path, &store)?;
@@ -115,6 +130,10 @@ fn persist_cal(
     let reloaded = notify_running_daemons();
     if reloaded > 0 {
         println!("Sent SIGHUP to {reloaded} running hid-procon2 instance(s)");
+    } else {
+        println!(
+            "No running hid-procon2 daemon signaled (if using systemd root service, pass --calibration /root/.config/hid-procon2/calibration.toml or run sudo systemctl restart hid-procon2)"
+        );
     }
     Ok(())
 }
