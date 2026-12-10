@@ -154,3 +154,42 @@ fn bind_and_write_hci(fd: libc::c_int, dev_id: u16, cmd: &[u8]) -> std::io::Resu
     }
     Ok(())
 }
+
+pub fn create_att_socket(
+    local: &crate::ble_l2cap::SockAddrL2,
+) -> Result<libc::c_int, TransportError> {
+    let flags = libc::SOCK_SEQPACKET | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
+    // SAFETY: Standard POSIX socket creation for L2CAP SEQPACKET.
+    let raw = unsafe { libc::socket(AF_BLUETOOTH, flags, 0) };
+    if raw < 0 {
+        return Err(TransportError::Io(std::io::Error::last_os_error()));
+    }
+    if let Err(err) = configure_att_socket(raw, local) {
+        // SAFETY: Closing newly created fd on setup failure.
+        unsafe { libc::close(raw) };
+        return Err(TransportError::Io(err));
+    }
+    Ok(raw)
+}
+
+fn configure_att_socket(
+    raw: libc::c_int,
+    local: &crate::ble_l2cap::SockAddrL2,
+) -> std::io::Result<()> {
+    let sec = crate::ble_l2cap::BtSecurity {
+        level: 1,
+        key_size: 0,
+    };
+    let s_ptr = (&sec as *const crate::ble_l2cap::BtSecurity).cast();
+    let s_len = size_of::<crate::ble_l2cap::BtSecurity>() as libc::socklen_t;
+    // SAFETY: Valid socket fd and initialized BtSecurity struct.
+    let sec_rc = unsafe { libc::setsockopt(raw, 274, 4, s_ptr, s_len) };
+    let a_ptr = (local as *const crate::ble_l2cap::SockAddrL2).cast();
+    let a_len = size_of::<crate::ble_l2cap::SockAddrL2>() as libc::socklen_t;
+    // SAFETY: Valid socket fd and initialized SockAddrL2 struct.
+    let bind_rc = unsafe { libc::bind(raw, a_ptr, a_len) };
+    if sec_rc < 0 || bind_rc < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}

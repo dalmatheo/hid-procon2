@@ -82,6 +82,19 @@ pub fn encode_write_cmd(handle: u16, value: &[u8]) -> Vec<u8> {
     encode_write(ATT_OP_WRITE_CMD, handle, value)
 }
 
+pub fn encode_write_cmd_into(handle: u16, value: &[u8], out: &mut [u8]) -> Option<usize> {
+    let total = 3 + value.len();
+    if out.len() < total {
+        return None;
+    }
+    let h = handle.to_le_bytes();
+    out[0] = ATT_OP_WRITE_CMD;
+    out[1] = h[0];
+    out[2] = h[1];
+    out[3..total].copy_from_slice(value);
+    Some(total)
+}
+
 fn encode_write(op: u8, handle: u16, value: &[u8]) -> Vec<u8> {
     let h = handle.to_le_bytes();
     let mut out = Vec::with_capacity(3 + value.len());

@@ -9,8 +9,9 @@ use procon2_protocol::{
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use crate::ble_att::{
-    parse_find_info_cccd, parse_mac_le, parse_notification, parse_read_by_type_chars,
-    select_att_handles, ATT_OP_FIND_INFO_RSP, ATT_OP_NOTIFY, ATT_OP_READ_BY_TYPE_RSP,
+    encode_write_cmd, encode_write_cmd_into, parse_find_info_cccd, parse_mac_le,
+    parse_notification, parse_read_by_type_chars, select_att_handles, ATT_OP_FIND_INFO_RSP,
+    ATT_OP_NOTIFY, ATT_OP_READ_BY_TYPE_RSP,
 };
 use crate::ble_dbus::{
     extract_mfg_data, find_candidates, matches_switch2_ble, needs_friendly_alias,
@@ -219,6 +220,10 @@ fn l2cap_abi_and_att_codec() {
         parse_notification(&ntf),
         Some((0x000e, &[0x09, 0x01, 0x02][..]))
     );
+    let mut stack = [0u8; 16];
+    let n = encode_write_cmd_into(0x0012, &[0x02, 0x50], &mut stack).unwrap();
+    assert_eq!(&stack[..n], encode_write_cmd(0x0012, &[0x02, 0x50]));
+    assert!(encode_write_cmd_into(0x0012, &[0u8; 20], &mut stack).is_none());
 }
 
 #[test]
