@@ -1,3 +1,14 @@
+## v0.1.3 - 2026-12-12
+
+- Add direct Linux raw L2CAP ATT BLE transport (`BT_SECURITY_LOW`, CID `4`) bypassing BlueZ SMP authentication failures (`device_confirm_passkey`) while keeping passive BlueZ LE discovery and friendly `Device1.Alias` updates
+- Fix 63-byte BLE framing so rolling frame counters `0x05`, `0x09`, and `0x0e` are no longer misinterpreted as Report IDs (eliminating phantom button presses)
+- Fix Switch 2 SPI stick calibration parsing (`0x130a8`/`0x130e8` center-first ordering and `0x1fc040`/`0x1fc080` user blocks validated by `0xa1b2` magic)
+- Unlock low-latency BLE polling with safe per-adapter `debugfs` interval fallback (`6..9` to `24..40`), post-connect `HCI_LE_Connection_Update` (`7.5..10.0 ms`, ~100-133 Hz), and systemd `ReadWritePaths=-/sys/kernel/debug/bluetooth`
+- Eliminate per-frame heap allocations on L2CAP BLE input parsing and rumble writes
+- Make `calibrate`, `monitor`, and `rumble-test` wait automatically for advertising BLE controllers, use L2CAP in `inspect`, and display live polling rate (Hz) in `monitor`
+
+___
+
 ## v0.1.2 - 2026-11-28
 
 - Fix BLE advertisement detection by unwrapping nested `zvariant` `Value::Value` wrappers in BlueZ `ManufacturerData`
