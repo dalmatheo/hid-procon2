@@ -4,7 +4,7 @@ Linux userspace HID driver for the Nintendo Switch 2 Pro Controller (`057e:2069`
 
 ## Features
 
-- USB and Bluetooth Low Energy (BLE) transport via Linux `usbfs`/`hidraw` and BlueZ D-Bus (`org.bluez`)
+- USB and Bluetooth Low Energy (BLE) transport via Linux `usbfs`/`hidraw`, passive BlueZ discovery, and direct L2CAP ATT (`BT_SECURITY_LOW`)
 - Event-driven USB netlink hotplug and BLE `InterfacesAdded` discovery with retry backoff
 - All 21 controller buttons including GL, GR back paddles, Capture, Home, and Chat/C
 - Optional per-controller button remapping and gyro ratchet/toggle bindings in `calibration.toml`
@@ -63,7 +63,7 @@ hid-procon2 calibrate
 hid-procon2 calibrate --deadzone 0.04
 ```
 
-Calibration profiles live in `~/.config/hid-procon2/calibration.toml`, keyed by `vid:pid:serial` (or Bluetooth address for BLE). When no user entry exists, user SPI flash calibration (`0x1fc040`) is read first, falling back to factory blocks (`0x130a8`, `0x130e8`, `0x13040`).
+Calibration profiles live in `~/.config/hid-procon2/calibration.toml`, keyed by `vid:pid:serial` (or Bluetooth address for BLE). `calibrate`, `monitor`, and `rumble-test` wait automatically for a BLE controller advertising after pressing SYNC. When no user entry exists, user SPI flash calibration (`0x1fc040` left, `0x1fc080` right with `0xa1b2` magic) is read first, falling back to factory blocks (`0x130a8`, `0x130e8`, `0x13040`).
 
 ### Button Remapping and Gyro Ratchet
 
@@ -88,11 +88,11 @@ hid-procon2 inspect --frames 4
 
 ## Bluetooth Low Energy Notes
 
-Switch 2 controllers expose a proprietary GATT service (`ab7de9be-89fe-49ad-828f-118f09df7fd0`) and drop connections if the host attempts standard Bluetooth SMP pairing. `hid-procon2` discovers devices advertising that service UUID or Nintendo company ID `0x0553` and calls BlueZ `Connect()` directly without `Pair()`.
+Switch 2 controllers expose a proprietary GATT service (`ab7de9be-89fe-49ad-828f-118f09df7fd0`) and drop connections if the host attempts standard Bluetooth SMP pairing. Do **not** pair or connect the controller in Blueman or `bluetoothctl`; just hold SYNC until the LEDs chase.
 
-During BLE initialization, only runtime feature selection (`0x0c`), haptics enable (`0x0a`), and player LED (`0x09`) commands are sent. Pairing and NVRAM commit commands (`0x15`) are intentionally skipped so the controller stays paired with your Switch 2 console.
+`hid-procon2` uses BlueZ only for passive LE discovery (service UUID or Nintendo company ID `0x0553`) and setting a readable `Device1.Alias`, then connects directly over a raw L2CAP ATT socket (`CID 4`, `BT_SECURITY_LOW`) to bypass BlueZ SMP authentication. It subscribes to command and input notifications before sending runtime feature selection (`0x0c`), input report mode (`0x03`), haptics enable (`0x0a`), and player LED (`0x09`) commands. Pairing and NVRAM commit commands (`0x15`) are intentionally skipped so the controller stays paired with your Switch 2 console.
 
-Note that standard desktop Bluetooth stacks enforce connection intervals larger than the console's custom 5 ms link, so USB gives the lowest latency and highest polling consistency.
+When running via `hid-procon2.service` (or as root), the driver tunes `/sys/kernel/debug/bluetooth/<hciN>/conn_{min_interval,max_interval,latency}` (falling back from `6..9` to wider windows if required by the adapter) and sends `HCI_LE_Connection_Update` (`7.5..10.0 ms`, ~100-133 Hz). USB remains the lowest-latency option overall.
 
 ## Button Mapping
 
