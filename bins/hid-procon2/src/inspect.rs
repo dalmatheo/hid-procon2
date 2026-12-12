@@ -52,8 +52,8 @@ async fn inspect_usb(
 }
 
 async fn inspect_ble(frames: usize) -> Result<(), Box<dyn std::error::Error>> {
-    let scanner = BleScanner::connect().await?;
-    let cands = scanner.scan().await?;
+    let mut scanner = BleScanner::connect().await?;
+    let cands = wait_ble_candidates(&mut scanner).await?;
     println!("BLE candidates: {}", cands.len());
     for c in &cands {
         println!(
@@ -64,19 +64,47 @@ async fn inspect_ble(frames: usize) -> Result<(), Box<dyn std::error::Error>> {
     let Some(cand) = cands.first() else {
         return Ok(());
     };
-    let chars = scanner.inspect_device(cand).await?;
-    println!("GATT characteristics ({}):", chars.len());
-    for ch in &chars {
-        println!("  {} flags={:?} {}", ch.uuid, ch.flags, ch.path);
-    }
     let (mut ctrl, cal) = BleController::connect(scanner.connection().clone(), cand, 1).await?;
-    println!("BLE cal gyro_bias={:?}", cal.imu.gyro_bias);
+    print_cal("BLE", &cal);
     for idx in 0..frames {
         let raw = ctrl.next_raw_frame().await?;
         println!("frame[{idx}] ({}B): {}", raw.len(), fmt_hex(&raw));
     }
     ctrl.disconnect().await;
     Ok(())
+}
+
+fn print_cal(label: &str, cal: &procon2_protocol::ControllerCalibration) {
+    println!(
+        "{label} cal L=({}..{}..{},{}..{}..{}) R=({}..{}..{},{}..{}..{}) gyro={:?}",
+        cal.left_stick.x.min,
+        cal.left_stick.x.center,
+        cal.left_stick.x.max,
+        cal.left_stick.y.min,
+        cal.left_stick.y.center,
+        cal.left_stick.y.max,
+        cal.right_stick.x.min,
+        cal.right_stick.x.center,
+        cal.right_stick.x.max,
+        cal.right_stick.y.min,
+        cal.right_stick.y.center,
+        cal.right_stick.y.max,
+        cal.imu.gyro_bias
+    );
+}
+
+async fn wait_ble_candidates(
+    scanner: &mut BleScanner,
+) -> Result<Vec<procon2_transport::BleCandidate>, Box<dyn std::error::Error>> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let cands = scanner.scan().await?;
+        if !cands.is_empty() || std::time::Instant::now() >= deadline {
+            return Ok(cands);
+        }
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), scanner.wait_for_change())
+            .await;
+    }
 }
 
 fn fmt_opt_hex(data: &Option<Vec<u8>>) -> String {

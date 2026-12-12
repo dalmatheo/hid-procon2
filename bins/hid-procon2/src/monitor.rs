@@ -92,13 +92,20 @@ pub async fn run_monitor(enable_ble: bool) -> Result<(), Box<dyn std::error::Err
     let (mut ctrl, key, cal) = open_first_controller(enable_ble).await?;
     println!("Monitoring {key} (Ctrl+C to exit)");
     let mut last_print = Instant::now() - Duration::from_secs(1);
+    let (mut rate_start, mut rate_frames, mut rate_hz) = (Instant::now(), 0u32, 0u32);
     loop {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => break,
             report = ctrl.next_report() => {
                 let rep = report?;
+                rate_frames += 1;
+                if rate_start.elapsed() >= Duration::from_secs(1) {
+                    rate_hz = (f32::from(rate_frames as u16) / rate_start.elapsed().as_secs_f32()).round() as u32;
+                    rate_frames = 0;
+                    rate_start = Instant::now();
+                }
                 if last_print.elapsed() >= Duration::from_millis(50) {
-                    print_report(&cal, rep);
+                    print_report(&cal, rep, rate_hz);
                     last_print = Instant::now();
                 }
             }
@@ -147,7 +154,7 @@ async fn send_pulse(ctrl: &mut AnyController, pair: RumblePair, dur: Duration) {
     }
 }
 
-fn print_report(cal: &ControllerCalibration, rep: InputReport) {
+fn print_report(cal: &ControllerCalibration, rep: InputReport, rate_hz: u32) {
     let l = cal.left_stick.normalize(rep.left_stick);
     let r = cal.right_stick.normalize(rep.right_stick);
     let btns = rep.buttons.names().join("+");
@@ -159,7 +166,7 @@ fn print_report(cal: &ControllerCalibration, rep: InputReport) {
         |s| format!("a={:?} g={:?}", s.accel, s.gyro),
     );
     print!(
-        "\r\x1b[2KL({:+.2},{:+.2}) R({:+.2},{:+.2}) bat={batt} {imu} [{btns}]",
+        "\r\x1b[2K{rate_hz:>3}Hz L({:+.2},{:+.2}) R({:+.2},{:+.2}) bat={batt} {imu} [{btns}]",
         l.x, l.y, r.x, r.y
     );
     let _ = io::stdout().flush();
