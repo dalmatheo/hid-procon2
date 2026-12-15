@@ -75,13 +75,15 @@ fn usb_report_0x09_and_0x05_parsing() {
     rep[5] = 0x1c;
     rep[6..9].copy_from_slice(&pack_stick(2100, 1900));
     rep[32..34].copy_from_slice(&3975u16.to_le_bytes());
-    rep[0x30..0x32].copy_from_slice(&4096i16.to_le_bytes());
-    rep[0x36..0x38].copy_from_slice(&120i16.to_le_bytes());
+    rep[43..47].copy_from_slice(&123_456u32.to_le_bytes());
+    rep[0x31..0x33].copy_from_slice(&4096i16.to_le_bytes());
+    rep[0x37..0x39].copy_from_slice(&120i16.to_le_bytes());
     let parsed = parse_usb_report(&rep).unwrap();
     assert!(parsed
         .buttons
         .contains(Buttons::A | Buttons::GL | Buttons::GR | Buttons::CHAT));
     assert_eq!(parsed.battery_percent(), Some(75));
+    assert_eq!(parsed.imu_timestamp_us, Some(123_456));
     assert_eq!(parsed.imu.unwrap().accel[0], 4096);
     assert_eq!(parsed.imu.unwrap().gyro[0], 120);
 
@@ -104,10 +106,16 @@ fn ble_shifted_report_parsing() {
     rep[4] = 0x08;
     rep[5..8].copy_from_slice(&pack_stick(1000, 3000));
     rep[31..33].copy_from_slice(&3300u16.to_le_bytes());
+    rep[42..46].copy_from_slice(&987_654u32.to_le_bytes());
+    rep[48..50].copy_from_slice(&(-4096i16).to_le_bytes());
+    rep[54..56].copy_from_slice(&321i16.to_le_bytes());
     let parsed = parse_ble_report(&rep).unwrap();
     assert!(parsed.buttons.contains(Buttons::B | Buttons::GL));
     assert_eq!(parsed.left_stick, RawStick { x: 1000, y: 3000 });
     assert_eq!(parsed.battery_percent(), Some(0));
+    assert_eq!(parsed.imu_timestamp_us, Some(987_654));
+    assert_eq!(parsed.imu.unwrap().accel[0], -4096);
+    assert_eq!(parsed.imu.unwrap().gyro[0], 321);
 }
 
 #[test]
