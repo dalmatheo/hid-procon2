@@ -15,6 +15,7 @@ pub struct InputReport {
     pub left_stick: RawStick,
     pub right_stick: RawStick,
     pub imu: Option<ImuSample>,
+    pub imu_timestamp_us: Option<u32>,
     pub battery_mv: Option<u16>,
 }
 
@@ -63,6 +64,7 @@ fn parse_with_id(report_id: u8, data: &[u8]) -> InputReport {
     let left_stick = unpack_stick([data[6], data[7], data[8]]);
     let right_stick = unpack_stick([data[9], data[10], data[11]]);
     let imu = extract_imu(report_id, data);
+    let imu_timestamp_us = extract_timestamp_us(data, 43);
     let battery_mv = extract_battery(data, 32);
     InputReport {
         report_id,
@@ -72,6 +74,7 @@ fn parse_with_id(report_id: u8, data: &[u8]) -> InputReport {
         left_stick,
         right_stick,
         imu,
+        imu_timestamp_us,
         battery_mv,
     }
 }
@@ -81,7 +84,7 @@ fn parse_shifted_ble(data: &[u8]) -> InputReport {
     let left_stick = unpack_stick([data[5], data[6], data[7]]);
     let right_stick = unpack_stick([data[8], data[9], data[10]]);
     let imu = data
-        .get(47..59)
+        .get(48..60)
         .and_then(parse_imu_block)
         .filter(|sample| !sample.is_zero())
         .or_else(|| {
@@ -89,6 +92,7 @@ fn parse_shifted_ble(data: &[u8]) -> InputReport {
                 .and_then(parse_imu_block)
                 .filter(|sample| !sample.is_zero())
         });
+    let imu_timestamp_us = extract_timestamp_us(data, 42);
     let battery_mv = extract_battery(data, 31);
     InputReport {
         report_id: REPORT_ID_STANDARD,
@@ -98,27 +102,28 @@ fn parse_shifted_ble(data: &[u8]) -> InputReport {
         left_stick,
         right_stick,
         imu,
+        imu_timestamp_us,
         battery_mv,
     }
 }
 
 fn extract_imu(report_id: u8, data: &[u8]) -> Option<ImuSample> {
-    if report_id == REPORT_ID_EXTENDED {
-        return data
-            .get(0x31..0x3d)
-            .and_then(parse_imu_block)
-            .filter(|sample| !sample.is_zero());
-    }
     let primary = data
-        .get(0x30..0x3c)
+        .get(0x31..0x3d)
         .and_then(parse_imu_block)
         .filter(|sample| !sample.is_zero());
-    if primary.is_some() {
+    if primary.is_some() || report_id == REPORT_ID_EXTENDED {
         return primary;
     }
     data.get(0x16..0x22)
         .and_then(parse_imu_block)
         .filter(|sample| !sample.is_zero())
+}
+
+fn extract_timestamp_us(data: &[u8], offset: usize) -> Option<u32> {
+    let slice = data.get(offset..offset + 4)?;
+    let ts = u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]);
+    (ts != 0).then_some(ts)
 }
 
 fn extract_battery(data: &[u8], offset: usize) -> Option<u16> {

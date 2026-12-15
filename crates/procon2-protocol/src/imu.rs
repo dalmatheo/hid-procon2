@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const ACCEL_RES_PER_G: i32 = 4096;
-pub const GYRO_RES_PER_DPS: i32 = 14247;
+pub const GYRO_RES_PER_DPS: i32 = 16434;
 pub const GYRO_PREC_SCALE: i32 = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -13,6 +13,21 @@ pub struct ImuSample {
 impl ImuSample {
     pub fn is_zero(self) -> bool {
         self.accel == [0; 3] && self.gyro == [0; 3]
+    }
+
+    pub fn to_scaled(self) -> ScaledImu {
+        ScaledImu {
+            accel: [
+                i32::from(self.accel[0]),
+                i32::from(self.accel[1]),
+                i32::from(self.accel[2]),
+            ],
+            gyro: [
+                i32::from(self.gyro[0]) * GYRO_PREC_SCALE,
+                i32::from(self.gyro[1]) * GYRO_PREC_SCALE,
+                i32::from(self.gyro[2]) * GYRO_PREC_SCALE,
+            ],
+        }
     }
 }
 
@@ -29,18 +44,23 @@ pub struct ScaledImu {
 }
 
 impl ImuCalibration {
+    pub fn remove_bias(self, raw: ImuSample) -> ImuSample {
+        ImuSample {
+            accel: [
+                raw.accel[0].saturating_sub(self.accel_offset[0]),
+                raw.accel[1].saturating_sub(self.accel_offset[1]),
+                raw.accel[2].saturating_sub(self.accel_offset[2]),
+            ],
+            gyro: [
+                raw.gyro[0].saturating_sub(self.gyro_bias[0]),
+                raw.gyro[1].saturating_sub(self.gyro_bias[1]),
+                raw.gyro[2].saturating_sub(self.gyro_bias[2]),
+            ],
+        }
+    }
+
     pub fn apply(self, raw: ImuSample) -> ScaledImu {
-        let accel = [
-            i32::from(raw.accel[0].saturating_sub(self.accel_offset[0])),
-            i32::from(raw.accel[1].saturating_sub(self.accel_offset[1])),
-            i32::from(raw.accel[2].saturating_sub(self.accel_offset[2])),
-        ];
-        let gyro = [
-            i32::from(raw.gyro[0].saturating_sub(self.gyro_bias[0])) * GYRO_PREC_SCALE,
-            i32::from(raw.gyro[1].saturating_sub(self.gyro_bias[1])) * GYRO_PREC_SCALE,
-            i32::from(raw.gyro[2].saturating_sub(self.gyro_bias[2])) * GYRO_PREC_SCALE,
-        ];
-        ScaledImu { accel, gyro }
+        self.remove_bias(raw).to_scaled()
     }
 }
 

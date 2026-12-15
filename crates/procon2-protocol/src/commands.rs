@@ -43,9 +43,9 @@ pub fn usb_init_packets() -> Vec<Vec<u8>> {
         build_command(0x15, Transport::Usb, 0x01, &usb_pairing_mask()),
         build_command(0x15, Transport::Usb, 0x02, &[0x00; 17]),
         build_command(0x15, Transport::Usb, 0x03, &[0x00]),
-        build_command(0x0c, Transport::Usb, 0x02, &[FEATURE_MASK_FULL, 0, 0, 0]),
-        build_command(0x0c, Transport::Usb, 0x04, &[FEATURE_MASK_FULL, 0, 0, 0]),
         set_input_report_mode(Transport::Usb, 0x09),
+        set_feature_mask(Transport::Usb, FEATURE_MASK_FULL),
+        enable_features(Transport::Usb, FEATURE_MASK_FULL),
         enable_haptics(Transport::Usb),
     ]
 }
@@ -53,12 +53,20 @@ pub fn usb_init_packets() -> Vec<Vec<u8>> {
 // Skip 0x15 pairing commits on BLE to keep console pairing intact.
 pub fn ble_init_packets(player: u8) -> Vec<Vec<u8>> {
     vec![
-        build_command(0x0c, Transport::Ble, 0x02, &[FEATURE_MASK_FULL, 0, 0, 0]),
-        build_command(0x0c, Transport::Ble, 0x04, &[FEATURE_MASK_FULL, 0, 0, 0]),
         set_input_report_mode(Transport::Ble, 0x09),
+        set_feature_mask(Transport::Ble, FEATURE_MASK_FULL),
         enable_haptics(Transport::Ble),
         set_player_leds(Transport::Ble, player),
+        enable_features(Transport::Ble, FEATURE_MASK_FULL),
     ]
+}
+
+pub fn set_feature_mask(transport: Transport, mask: u8) -> Vec<u8> {
+    build_command(0x0c, transport, 0x02, &[mask, 0, 0, 0])
+}
+
+pub fn enable_features(transport: Transport, mask: u8) -> Vec<u8> {
+    build_command(0x0c, transport, 0x04, &[mask, 0, 0, 0])
 }
 
 pub fn set_input_report_mode(transport: Transport, report_id: u8) -> Vec<u8> {
