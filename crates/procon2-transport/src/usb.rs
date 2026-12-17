@@ -5,11 +5,11 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::time::Duration;
 
 use procon2_protocol::{
-    build_usb_rumble_report, build_usb_stop_report, parse_spi_gyro_bias, parse_spi_response,
-    parse_spi_stick_cal, parse_spi_user_stick_cal, parse_usb_report, set_player_leds,
-    spi_read_command, usb_init_packets, ControllerCalibration, InputReport, RumblePair, Transport,
-    SPI_ADDR_GYRO_BIAS, SPI_ADDR_LEFT_STICK, SPI_ADDR_RIGHT_STICK, SPI_ADDR_USER_LEFT_STICK,
-    SPI_ADDR_USER_RIGHT_STICK,
+    build_usb_rumble_report, build_usb_stop_report, enable_features, parse_spi_gyro_bias,
+    parse_spi_response, parse_spi_stick_cal, parse_spi_user_stick_cal, parse_usb_report,
+    set_player_leds, spi_read_command, usb_init_packets, ControllerCalibration, InputReport,
+    RumblePair, Transport, FEATURE_MASK_FULL, SPI_ADDR_GYRO_BIAS, SPI_ADDR_LEFT_STICK,
+    SPI_ADDR_RIGHT_STICK, SPI_ADDR_USER_LEFT_STICK, SPI_ADDR_USER_RIGHT_STICK,
 };
 use tokio::io::unix::AsyncFd;
 
@@ -184,6 +184,8 @@ async fn open_and_snapshot(
         factory_right: spi_read_usb(&usbfs, SPI_ADDR_RIGHT_STICK, 9),
         gyro_bias: spi_read_usb(&usbfs, SPI_ADDR_GYRO_BIAS, 12),
     };
+    let enable = enable_features(Transport::Usb, FEATURE_MASK_FULL);
+    let _ = usbfs.bulk_write(&enable, BULK_TIMEOUT_MS);
     Ok((usbfs, snapshot))
 }
 

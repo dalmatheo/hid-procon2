@@ -1,10 +1,10 @@
 use std::time::Duration;
 
 use procon2_protocol::{
-    ble_init_packets, parse_spi_gyro_bias, parse_spi_response, parse_spi_stick_cal,
-    parse_spi_user_stick_cal, set_player_leds, spi_read_command, ControllerCalibration,
-    StickCalibration, Transport, SPI_ADDR_GYRO_BIAS, SPI_ADDR_LEFT_STICK, SPI_ADDR_RIGHT_STICK,
-    SPI_ADDR_USER_LEFT_STICK, SPI_ADDR_USER_RIGHT_STICK,
+    ble_init_packets, enable_features, parse_spi_gyro_bias, parse_spi_response,
+    parse_spi_stick_cal, parse_spi_user_stick_cal, set_player_leds, spi_read_command,
+    ControllerCalibration, StickCalibration, Transport, FEATURE_MASK_FULL, SPI_ADDR_GYRO_BIAS,
+    SPI_ADDR_LEFT_STICK, SPI_ADDR_RIGHT_STICK, SPI_ADDR_USER_LEFT_STICK, SPI_ADDR_USER_RIGHT_STICK,
 };
 
 use crate::ble_att::{
@@ -128,6 +128,8 @@ pub async fn init_and_calibrate(client: &mut L2capAttClient, player: u8) -> Cont
         send_cmd_ack(client, &pkt).await;
     }
     let cal = read_calibration(client).await;
+    let enable = enable_features(Transport::Ble, FEATURE_MASK_FULL);
+    send_cmd_ack(client, &enable).await;
     send_cmd_ack(client, &set_player_leds(Transport::Ble, player)).await;
     cal
 }

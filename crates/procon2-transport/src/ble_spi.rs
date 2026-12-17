@@ -50,7 +50,7 @@ impl InputRateTracker {
     pub fn record_frame(&mut self, payload: &[u8]) {
         if self.logged < 3 {
             self.logged += 1;
-            let end = payload.len().min(16);
+            let end = self.preview_len(payload.len());
             tracing::info!(
                 "BLE L2CAP input frame #{} ({}B): {:02x?}",
                 self.logged,
@@ -72,6 +72,14 @@ impl InputRateTracker {
                 hz,
                 elapsed.as_millis()
             );
+        }
+    }
+
+    fn preview_len(&self, len: usize) -> usize {
+        if self.logged == 1 {
+            len
+        } else {
+            len.min(16)
         }
     }
 }

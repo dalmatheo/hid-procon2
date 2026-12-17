@@ -157,28 +157,51 @@ async fn connect_with_interval_fallback(
     adapter: &str,
     is_random: bool,
 ) -> Result<AsyncFd<OwnedFd>, TransportError> {
+    if !set_ble_conn_interval(adapter, 6, 9) {
+        return connect_untuned(address, is_random).await;
+    }
     let mut last_err = None;
-    for (min_u, max_u) in [(6u16, 9u16), (6, 12), (12, 24), (24, 40)] {
-        let tuned = set_ble_conn_interval(adapter, min_u, max_u);
-        if tuned {
-            tracing::info!(
-                "BLE {adapter} interval set to {min_u}..{max_u} ({:.1}..{:.1} ms)",
-                f32::from(min_u) * 1.25,
-                f32::from(max_u) * 1.25
-            );
+    for (idx, (min_u, max_u)) in [(6u16, 9u16), (6, 12), (12, 24), (24, 40)]
+        .into_iter()
+        .enumerate()
+    {
+        if idx > 0 {
+            let _ = set_ble_conn_interval(adapter, min_u, max_u);
         }
+        log_interval(adapter, min_u, max_u);
         match open_l2cap_att(address, is_random).await {
             Ok(fd) => return Ok(fd),
-            Err(err) if tuned && is_retryable_interval_err(&err) => {
-                tracing::warn!(
-                    "L2CAP connect rejected at {min_u}..{max_u} ({err}), trying wider interval"
-                );
+            Err(err) if is_retryable_interval_err(&err) => {
+                tracing::warn!("L2CAP rejected at {min_u}..{max_u} ({err}), widening");
                 last_err = Some(err);
             }
             Err(err) => return Err(err),
         }
     }
     Err(last_err.unwrap_or(TransportError::Timeout("L2CAP connect")))
+}
+
+async fn connect_untuned(
+    address: &str,
+    is_random: bool,
+) -> Result<AsyncFd<OwnedFd>, TransportError> {
+    match open_l2cap_att(address, is_random).await {
+        Ok(fd) => Ok(fd),
+        Err(err) if is_retryable_interval_err(&err) => {
+            tracing::warn!("L2CAP transient error ({err}), retrying once");
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            open_l2cap_att(address, is_random).await
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn log_interval(adapter: &str, min_u: u16, max_u: u16) {
+    tracing::info!(
+        "BLE {adapter} interval set to {min_u}..{max_u} ({:.1}..{:.1} ms)",
+        f32::from(min_u) * 1.25,
+        f32::from(max_u) * 1.25
+    );
 }
 
 fn sock_addr(l2_bdaddr: [u8; 6], l2_bdaddr_type: u8) -> SockAddrL2 {

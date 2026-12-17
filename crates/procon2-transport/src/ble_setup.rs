@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use procon2_protocol::{
-    ble_init_packets, set_player_leds, ControllerCalibration, Transport, BLE_CMD_NOTIFY_UUID,
-    BLE_CMD_WRITE_UUID,
+    ble_init_packets, enable_features, set_player_leds, ControllerCalibration, Transport,
+    BLE_CMD_NOTIFY_UUID, BLE_CMD_WRITE_UUID, FEATURE_MASK_FULL,
 };
 use zbus::proxy::SignalStream;
 use zbus::Connection;
@@ -196,6 +196,8 @@ async fn init_and_calibrate(
         Some(stream) => read_ble_calibration_on_stream(conn, write_path, stream).await,
         None => ControllerCalibration::default(),
     };
+    let en = enable_features(Transport::Ble, FEATURE_MASK_FULL);
+    send_ble_command_ack(conn, write_path, cmd_stream.as_deref_mut(), &en).await;
     let led = set_player_leds(Transport::Ble, player);
     send_ble_command_ack(conn, write_path, cmd_stream, &led).await;
     cal
