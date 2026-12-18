@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
 use procon2_protocol::{
-    BatterySmoother, CalibrationStore, ControllerCalibration, FrameTimestamp, GyroDriftTracker,
-    InputReport, RemapState, RumblePair,
+    BatterySmoother, CalibrationStore, ControllerCalibration, GyroDriftTracker, InputReport,
+    RemapState, RumblePair,
 };
 use procon2_transport::{BleCandidate, BleController, DiscoveredDevice, UsbController};
 use procon2_virtual::{
@@ -30,7 +30,7 @@ struct SessionState {
     factory_cal: ControllerCalibration,
     active_cal: ControllerCalibration,
     auto_gyro: bool,
-    ts: FrameTimestamp,
+    started_at: Instant,
     drift: GyroDriftTracker,
     battery: BatterySmoother,
     remap: RemapState,
@@ -50,7 +50,7 @@ impl SessionState {
             factory_cal,
             active_cal,
             auto_gyro: cfg.auto_gyro,
-            ts: FrameTimestamp::default(),
+            started_at: Instant::now(),
             drift: GyroDriftTracker::default(),
             battery: BatterySmoother::default(),
             remap: RemapState::default(),
@@ -63,6 +63,7 @@ impl SessionState {
             .get(&self.cal_key)
             .cloned()
             .unwrap_or_else(|| self.factory_cal.clone());
+        self.drift = GyroDriftTracker::default();
     }
 
     fn forward(
@@ -82,17 +83,22 @@ impl SessionState {
             .normalize(rep.right_stick)
             .to_i16_xy();
         let imu = rep.imu.filter(|_| gyro_on).map(|raw| {
-            let scaled = self.active_cal.imu.apply(raw);
+            let mut adj = self.active_cal.imu.remove_bias(raw);
             if self.auto_gyro {
-                let adj = self.drift.update_and_adjust(raw);
-                self.active_cal.imu.apply(adj)
-            } else {
-                scaled
+                adj = self.drift.update_and_adjust(adj);
             }
+            adj.to_scaled()
         });
         let battery = rep.battery_mv.map(|mv| self.battery.push(mv));
-        let ts = self.ts.next(rep.counter);
+        let ts = self.timestamp_us(rep.imu_timestamp_us);
         virt.update_state(buttons, left, right, imu, battery, ts)
+    }
+
+    fn timestamp_us(&self, hw: Option<u32>) -> i32 {
+        hw.map_or_else(
+            || self.started_at.elapsed().as_micros() as i32,
+            |t| t as i32,
+        )
     }
 }
 

@@ -42,50 +42,72 @@ impl AnyController {
 pub async fn open_first_controller(
     enable_ble: bool,
 ) -> Result<(AnyController, String, ControllerCalibration), Box<dyn std::error::Error>> {
-    if let Some(found) = try_open_once(enable_ble, None).await? {
+    if let Some(found) = try_open_usb().await? {
         return Ok(found);
     }
     if !enable_ble {
         return Err("no Nintendo Switch 2 Pro Controller found over USB".into());
     }
-    println!("Waiting for Nintendo Switch 2 Pro Controller (press SYNC for BLE or plug in USB)...");
     let mut scanner = BleScanner::connect().await?;
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let (deadline, mut prompted) = (Instant::now() + Duration::from_secs(30), false);
     while Instant::now() < deadline {
-        if let Some(found) = try_open_once(true, Some(&scanner)).await? {
+        if let Some(found) = try_open_usb().await? {
             return Ok(found);
         }
-        let _ = tokio::time::timeout(Duration::from_secs(2), scanner.wait_for_change()).await;
+        let cands = scanner.scan().await?;
+        if let Some(found) = try_open_ble(&scanner, &cands).await {
+            return Ok(found);
+        }
+        prompted = wait_or_backoff(&mut scanner, cands.is_empty(), prompted).await;
     }
     Err("no Nintendo Switch 2 Pro Controller found over USB or BLE".into())
 }
 
-async fn try_open_once(
-    enable_ble: bool,
-    scanner_opt: Option<&BleScanner>,
+async fn wait_or_backoff(scanner: &mut BleScanner, empty: bool, mut prompted: bool) -> bool {
+    if empty && !prompted {
+        println!(
+            "Waiting for Nintendo Switch 2 Pro Controller (press SYNC for BLE or plug in USB)..."
+        );
+        prompted = true;
+    }
+    if empty {
+        let _ = tokio::time::timeout(Duration::from_secs(2), scanner.wait_for_change()).await;
+    } else {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+    prompted
+}
+
+async fn try_open_usb(
 ) -> Result<Option<(AnyController, String, ControllerCalibration)>, Box<dyn std::error::Error>> {
-    if let Some(dev) = scan_usb_devices().into_iter().next() {
-        let (ctrl, cal) = UsbController::open(&dev, 1).await?;
-        return Ok(Some((AnyController::Usb(ctrl), dev.cal_key(), cal)));
-    }
-    if !enable_ble {
+    let Some(dev) = scan_usb_devices().into_iter().next() else {
         return Ok(None);
-    }
-    let owned;
-    let scanner = match scanner_opt {
-        Some(sc) => sc,
-        None => {
-            owned = BleScanner::connect().await?;
-            &owned
-        }
     };
-    if let Some(cand) = scanner.scan().await?.into_iter().next() {
+    let (ctrl, cal) = UsbController::open(&dev, 1).await?;
+    Ok(Some((AnyController::Usb(ctrl), dev.cal_key(), cal)))
+}
+
+async fn try_open_ble(
+    scanner: &BleScanner,
+    cands: &[procon2_transport::BleCandidate],
+) -> Option<(AnyController, String, ControllerCalibration)> {
+    for cand in cands {
         let conn = scanner.connection().clone();
-        let (ctrl, cal) = BleController::connect(conn, &cand, 1).await?;
-        let key = format!("057e:2069:{}", cand.address);
-        return Ok(Some((AnyController::Ble(Box::new(ctrl)), key, cal)));
+        match BleController::connect(conn, cand, 1).await {
+            Ok((ctrl, cal)) => {
+                let key = format!("057e:2069:{}", cand.address);
+                return Some((AnyController::Ble(Box::new(ctrl)), key, cal));
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "BLE connect failed for {}: {err}; retrying...",
+                    cand.address
+                );
+                scanner.remove_stale_device(&cand.path).await;
+            }
+        }
     }
-    Ok(None)
+    None
 }
 
 pub async fn run_monitor(enable_ble: bool) -> Result<(), Box<dyn std::error::Error>> {

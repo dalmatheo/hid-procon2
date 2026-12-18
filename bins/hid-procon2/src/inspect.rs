@@ -61,10 +61,10 @@ async fn inspect_ble(frames: usize) -> Result<(), Box<dyn std::error::Error>> {
             c.address, c.name, c.alias, c.connected, c.path
         );
     }
-    let Some(cand) = cands.first() else {
+    if cands.is_empty() {
         return Ok(());
-    };
-    let (mut ctrl, cal) = BleController::connect(scanner.connection().clone(), cand, 1).await?;
+    }
+    let (mut ctrl, cal) = connect_ble_with_retry(&mut scanner, cands).await?;
     print_cal("BLE", &cal);
     for idx in 0..frames {
         let raw = ctrl.next_raw_frame().await?;
@@ -72,6 +72,29 @@ async fn inspect_ble(frames: usize) -> Result<(), Box<dyn std::error::Error>> {
     }
     ctrl.disconnect().await;
     Ok(())
+}
+
+async fn connect_ble_with_retry(
+    scanner: &mut BleScanner,
+    initial: Vec<procon2_transport::BleCandidate>,
+) -> Result<(BleController, procon2_protocol::ControllerCalibration), Box<dyn std::error::Error>> {
+    let first = &initial[0];
+    match BleController::connect(scanner.connection().clone(), first, 1).await {
+        Ok(pair) => Ok(pair),
+        Err(err) => {
+            tracing::warn!(
+                "BLE inspect connect failed for {}: {err}; clearing cache and retrying",
+                first.address
+            );
+            scanner.remove_stale_device(&first.path).await;
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            let retry_cands = wait_ble_candidates(scanner).await?;
+            let cand = retry_cands
+                .first()
+                .ok_or("no BLE controller found after clearing stale cache")?;
+            Ok(BleController::connect(scanner.connection().clone(), cand, 1).await?)
+        }
+    }
 }
 
 fn print_cal(label: &str, cal: &procon2_protocol::ControllerCalibration) {
