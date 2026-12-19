@@ -1,3 +1,14 @@
+## v0.1.4 - 2026-12-19
+
+- Fix Switch 2 IMU parsing offsets (`48..60` on 63-byte BLE frames, `0x31..0x3d` on USB `0x09`/`0x05`), update gyro scale to ICM-42670-P (`16434`), and use hardware microsecond motion timestamps
+- Reorder controller init so report mode `0x09` is set before feature mask `0x0c/0x02` and enable features `0x0c/0x04` after SPI calibration reads complete
+- Fix double-subtraction of gyro bias when `GyroDriftTracker` is enabled and reset drift state on calibration reload
+- Add `uaccess` udev rules for virtual Switch 2 `ID_INPUT_ACCELEROMETER` evdev nodes so desktop apps can read IMU events without root
+- Retry transient BLE L2CAP `ENOSYS` errors when unprivileged and clear stale BlueZ cache entries while retrying in `monitor`, `calibrate`, `rumble-test`, and `inspect`
+- Align `uinput` `X`/`Y` face button mapping with Linux `input-event-codes.h` aliases (`BTN_NORTH`/`BTN_WEST`) so games like Rocket League match physical positions
+
+___
+
 ## v0.1.3 - 2026-12-12
 
 - Add direct Linux raw L2CAP ATT BLE transport (`BT_SECURITY_LOW`, CID `4`) bypassing BlueZ SMP authentication failures (`device_confirm_passkey`) while keeping passive BlueZ LE discovery and friendly `Device1.Alias` updates
