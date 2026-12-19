@@ -190,8 +190,8 @@ fn setup_gamepad_axes(fd: libc::c_int) -> Result<(), VirtualError> {
 
 pub fn button_map(layout: ButtonLayout) -> [(Buttons, u16); 17] {
     let (a, b, x, y) = match layout {
-        ButtonLayout::Nintendo => (BTN_EAST, BTN_SOUTH, BTN_NORTH, BTN_WEST),
-        ButtonLayout::Xbox => (BTN_SOUTH, BTN_EAST, BTN_WEST, BTN_NORTH),
+        ButtonLayout::Nintendo => (BTN_EAST, BTN_SOUTH, BTN_WEST, BTN_NORTH),
+        ButtonLayout::Xbox => (BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST),
     };
     [
         (Buttons::A, a),

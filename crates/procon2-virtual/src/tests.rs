@@ -10,8 +10,8 @@ use crate::uhid_sys::{
 use crate::uinput_ff::FfState;
 use crate::uinput_gamepad::button_map;
 use crate::uinput_sys::{
-    FfEffect, UinputAbsSetup, UinputFfErase, UinputFfUpload, UinputSetup, BTN_EAST, BTN_SOUTH,
-    BTN_TRIGGER_HAPPY1, BTN_TRIGGER_HAPPY2, BTN_TRIGGER_HAPPY3, BTN_Z,
+    FfEffect, UinputAbsSetup, UinputFfErase, UinputFfUpload, UinputSetup, BTN_EAST, BTN_NORTH,
+    BTN_SOUTH, BTN_TRIGGER_HAPPY1, BTN_TRIGGER_HAPPY2, BTN_TRIGGER_HAPPY3, BTN_WEST, BTN_Z,
 };
 use crate::{ButtonLayout, ForceFeedbackEvent};
 
@@ -78,6 +78,8 @@ fn button_layouts_and_ff_gain_scaling() {
     assert_eq!(nintendo.len(), 17);
     assert!(nintendo.contains(&(Buttons::A, BTN_EAST)));
     assert!(nintendo.contains(&(Buttons::B, BTN_SOUTH)));
+    assert!(nintendo.contains(&(Buttons::X, BTN_WEST)));
+    assert!(nintendo.contains(&(Buttons::Y, BTN_NORTH)));
     assert!(nintendo.contains(&(Buttons::CAPTURE, BTN_Z)));
     assert!(nintendo.contains(&(Buttons::GL, BTN_TRIGGER_HAPPY1)));
     assert!(nintendo.contains(&(Buttons::GR, BTN_TRIGGER_HAPPY2)));
@@ -86,6 +88,8 @@ fn button_layouts_and_ff_gain_scaling() {
     let xbox = button_map(ButtonLayout::Xbox);
     assert!(xbox.contains(&(Buttons::A, BTN_SOUTH)));
     assert!(xbox.contains(&(Buttons::B, BTN_EAST)));
+    assert!(xbox.contains(&(Buttons::X, BTN_NORTH)));
+    assert!(xbox.contains(&(Buttons::Y, BTN_WEST)));
 
     let mut eff = FfEffect::default();
     let mut bytes = [0u8; 8];
