@@ -1,5 +1,5 @@
 pkgname=hid-procon2
-pkgver=0.1.4
+pkgver=0.1.5
 pkgrel=1
 pkgdesc="Linux userspace HID driver for the Nintendo Switch 2 Pro Controller"
 arch=('x86_64')

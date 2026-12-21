@@ -1,3 +1,12 @@
+## v0.1.5 - 2026-12-21
+
+- Fix L2CAP ATT disconnect busy-loop by checking `is_read_closed()` and `POLLERR | POLLHUP | POLLRDHUP | POLLNVAL` plus `SO_ERROR` on `WouldBlock` reads
+- Add a 5 s BLE input idle timeout so silently dropped links tear down cleanly and allow reconnection without restarting the daemon
+- Classify Bluetooth disconnect errnos (`ETIMEDOUT`, `ECONNABORTED`, `EHOSTDOWN`, `EHOSTUNREACH`) as `TransportError::Disconnected`
+- Skip waiting for ATT write responses in `write_cccd` when writing to an already-disconnected socket
+
+___
+
 ## v0.1.4 - 2026-12-19
 
 - Fix Switch 2 IMU parsing offsets (`48..60` on 63-byte BLE frames, `0x31..0x3d` on USB `0x09`/`0x05`), update gyro scale to ICM-42670-P (`16434`), and use hardware microsecond motion timestamps
