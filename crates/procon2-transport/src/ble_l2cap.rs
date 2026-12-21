@@ -1,5 +1,6 @@
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::time::Duration;
 
 use procon2_protocol::{
     build_ble_stop_report, parse_ble_report, ControllerCalibration, InputReport,
@@ -8,7 +9,8 @@ use tokio::io::unix::AsyncFd;
 
 use crate::ble_att::{encode_write_cmd, encode_write_cmd_into, parse_mac_le, parse_notification};
 use crate::ble_hci::{
-    create_att_socket, is_retryable_interval_err, request_fast_le_interval, set_ble_conn_interval,
+    create_att_socket, is_retryable_interval_err, is_socket_hung_up, request_fast_le_interval,
+    set_ble_conn_interval,
 };
 use crate::ble_l2cap_cal::setup_att;
 use crate::ble_spi::{map_sock_err, start_connect, wait_connected, InputRateTracker};
@@ -18,6 +20,7 @@ const AF_BLUETOOTH: libc::c_int = 31;
 const ATT_CID_LE: u16 = 4u16.to_le();
 const BDADDR_LE_PUBLIC: u8 = 1;
 const BDADDR_LE_RANDOM: u8 = 2;
+const BLE_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -83,15 +86,19 @@ impl L2capAttClient {
     }
 
     async fn read_input_pdu_end(&mut self) -> Result<usize, TransportError> {
-        loop {
-            let n = self.read_pdu_len().await?;
-            if let Some((handle, payload)) = parse_notification(&self.buf[..n]) {
-                if handle == self.handles.input {
-                    self.rate.record_frame(payload);
-                    return Ok(n);
+        tokio::time::timeout(BLE_READ_IDLE_TIMEOUT, async {
+            loop {
+                let n = self.read_pdu_len().await?;
+                if let Some((handle, payload)) = parse_notification(&self.buf[..n]) {
+                    if handle == self.handles.input {
+                        self.rate.record_frame(payload);
+                        return Ok(n);
+                    }
                 }
             }
-        }
+        })
+        .await
+        .map_err(|_| TransportError::Disconnected)?
     }
 
     pub fn write_pdu(&self, data: &[u8]) -> Result<(), TransportError> {
@@ -111,21 +118,19 @@ impl L2capAttClient {
     async fn read_pdu_len(&mut self) -> Result<usize, TransportError> {
         loop {
             let mut guard = self.fd.readable().await?;
+            let closed = guard.ready().is_read_closed();
+            let ptr = self.buf.as_mut_ptr().cast();
             // SAFETY: fd owns a valid non-blocking L2CAP SEQPACKET socket.
-            let n = unsafe {
-                libc::recv(
-                    self.fd.as_raw_fd(),
-                    self.buf.as_mut_ptr().cast(),
-                    self.buf.len(),
-                    0,
-                )
-            };
+            let n = unsafe { libc::recv(self.fd.as_raw_fd(), ptr, self.buf.len(), 0) };
             if n == 0 {
                 return Err(TransportError::Disconnected);
             }
             if n < 0 {
                 let err = io::Error::last_os_error();
                 if err.kind() == io::ErrorKind::WouldBlock {
+                    if closed || is_socket_hung_up(self.fd.as_raw_fd()) {
+                        return Err(TransportError::Disconnected);
+                    }
                     guard.clear_ready();
                     continue;
                 }

@@ -23,8 +23,9 @@ const GATT_SETTLE_DELAY: Duration = Duration::from_millis(50);
 
 pub async fn write_cccd(client: &mut L2capAttClient, handle: u16, enable: bool) {
     let val = if enable { [0x01, 0x00] } else { [0x00, 0x00] };
-    let _ = client.write_pdu(&encode_write_req(handle, &val));
-    let _ = wait_response(client, ATT_OP_WRITE_RSP).await;
+    if client.write_pdu(&encode_write_req(handle, &val)).is_ok() {
+        let _ = wait_response(client, ATT_OP_WRITE_RSP).await;
+    }
 }
 
 async fn wait_response(

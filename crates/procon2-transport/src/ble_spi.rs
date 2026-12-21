@@ -198,9 +198,17 @@ pub fn check_so_error(fd: libc::c_int) -> Result<(), crate::TransportError> {
 
 pub fn map_sock_err(err: std::io::Error) -> crate::TransportError {
     match err.raw_os_error() {
-        Some(libc::ENOTCONN | libc::ECONNRESET | libc::ENODEV | libc::EPIPE | libc::ESHUTDOWN) => {
-            crate::TransportError::Disconnected
-        }
+        Some(
+            libc::ENOTCONN
+            | libc::ECONNRESET
+            | libc::ECONNABORTED
+            | libc::ETIMEDOUT
+            | libc::EHOSTDOWN
+            | libc::EHOSTUNREACH
+            | libc::ENODEV
+            | libc::EPIPE
+            | libc::ESHUTDOWN,
+        ) => crate::TransportError::Disconnected,
         _ => crate::TransportError::Io(err),
     }
 }

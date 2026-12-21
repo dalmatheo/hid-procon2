@@ -193,3 +193,17 @@ fn configure_att_socket(
     }
     Ok(())
 }
+
+pub fn is_socket_hung_up(fd: libc::c_int) -> bool {
+    let flags = libc::POLLERR | libc::POLLHUP | libc::POLLRDHUP;
+    let mut pfd = libc::pollfd {
+        fd,
+        events: flags,
+        revents: 0,
+    };
+    // SAFETY: Valid owned socket fd and initialized pollfd struct with zero timeout.
+    let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
+    rc < 0
+        || (pfd.revents & (flags | libc::POLLNVAL)) != 0
+        || crate::ble_spi::check_so_error(fd).is_err()
+}
